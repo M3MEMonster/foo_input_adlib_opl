@@ -50,6 +50,7 @@ public:
 		size_t file_size = p_file->get_size(fb2k::noAbort);
 		std::vector<uint8_t> buffer(file_size);
 		p_file->read_object(buffer.data(), file_size, fb2k::noAbort);
+		//binsstream* mem_stream = new binsstream(buffer.data(), (unsigned long)buffer.size());
 		MemStream* mem_stream = new MemStream(std::move(buffer));
 		return mem_stream;
 	}
@@ -311,8 +312,8 @@ public:
 		for (auto& player : CAdPlug::players) {
 			for (int i = 0; player->get_extension(i); i++) {
 				const char* ext = player->get_extension(i) + 1; //skip"."
-				if (_stricmp(p_extension, ext) == 0 && 
-					_stricmp(p_extension, "mid") != 0 && _stricmp(p_extension, "s3m") != 0) return true;
+				if (!_stricmp(p_extension, ext) && 
+					_stricmp(p_extension, "mid") && _stricmp(p_extension, "s3m") ) return true;
 					// for general MIDI file, foo_midi is better; for Scream Tracker 3, foo_openmpt54 is better
 			}
 		}

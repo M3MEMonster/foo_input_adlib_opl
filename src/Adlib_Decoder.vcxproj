@@ -196,7 +196,7 @@
       <EnableUAC>false</EnableUAC>
     </Link>
     <PostBuildEvent>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)fb2k_component_pack.ps1"</Command>
+      <Command>pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)fb2k_component_pack.ps1"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

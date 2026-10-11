@@ -35,6 +35,7 @@ public:
 		m_sel_sample_rate = default_sample_rate_idx;
 		m_sel_core = default_core_idx;
 		m_is_surround = default_is_surround;
+		CheckDlgButton(IDC_CHECK_SURROUND, BST_UNCHECKED);
 		OnChanged();
 	}
 	void OnChanged() {

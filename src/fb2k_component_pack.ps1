@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = "Stop"
+﻿#Requires -Version 7.2
+$ErrorActionPreference = "Stop"
 $ComponentName = "foo_input_adlib_opl"
 $DllName       = "$ComponentName.dll"
 $X86Dll = Join-Path $PSScriptRoot "Release\$DllName"
@@ -16,7 +17,7 @@ try {
     if (Test-Path $Fb2kPath) { Remove-Item $Fb2kPath -Force }
     Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $ZipPath -Force
     Rename-Item -Path $ZipPath -NewName ([IO.Path]::GetFileName($Fb2kPath))
-    Write-Host "OK: $Fb2kPath"
+    Write-Host "Packed component in: $Fb2kPath"
 }
 finally {
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }

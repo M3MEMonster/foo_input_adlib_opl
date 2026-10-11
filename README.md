@@ -13,6 +13,7 @@ Some formats needs companion file(s). If you find the output is adnormal, please
 - Visual Studio 2022 with the **Desktop development with C++** workload (and a Windows 10/11 SDK).
 - The official **foobar2000 SDK (2025-03-07 or compatible)**.
 - **WTL 10** (Windows Template Library).
+- PowerShell 7.2 or later for packaging
 
 ### Directory layout
 The project files reference the SDK with system environment variable `FB2KSDK`. So, you just need to add the variable with SDK loacation to your system then the project will recognize it. 
