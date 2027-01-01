@@ -41,7 +41,7 @@
   # include <pc.h>
   # define INP  inportb
   # define OUTP outportb
-#elif defined(linux) && defined(HAVE_SYS_IO_H)
+#elif defined(linux) && defined(HAVE_INB_OUTB)
   # include <sys/io.h>
   # define INP inb
   # define OUTP(reg,val) outb(val,reg)
@@ -72,7 +72,10 @@ static __inline void outb(unsigned char value, unsigned short int port) {
 #endif
 
 CRealopl::CRealopl(unsigned short initport)
-  : adlport(initport), hardvol(0), bequiet(false), nowrite(false) {
+  : adlport(initport), hardvol(0), oldvol(0), bequiet(false), nowrite(false) {
+#ifdef linux
+  gotperms = false;
+#endif
   for (int i = 0; i < 22; i++) {
     hardvols[0][i][0] = 0;
     hardvols[0][i][1] = 0;
@@ -165,7 +168,7 @@ void CRealopl::hardwrite(int reg, int val) {
   if (nowrite)
     return;
 
-#if defined(linux) && defined(HAVE_SYS_IO_H) // see whether we can access the port
+#if defined(linux) && defined(HAVE_IOPERM) // see whether we can access the port
   if (!gotperms) {
     if ((ioperm(adlport, 2, 1) != 0) || (ioperm(adlport + 2, 2, 1) != 0)) {
       return;

@@ -41,6 +41,9 @@
     <ClCompile Include="global_config.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="pattern_visualization.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="foo_input_adlib_opl.rc">

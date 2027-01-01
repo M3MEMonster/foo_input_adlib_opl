@@ -50,7 +50,6 @@ public:
 		size_t file_size = p_file->get_size(fb2k::noAbort);
 		std::vector<uint8_t> buffer(file_size);
 		p_file->read_object(buffer.data(), file_size, fb2k::noAbort);
-		//binsstream* mem_stream = new binsstream(buffer.data(), (unsigned long)buffer.size());
 		MemStream* mem_stream = new MemStream(std::move(buffer));
 		return mem_stream;
 	}
@@ -152,6 +151,7 @@ public:
 		}
 		return count;
 	}
+
 	std::string convert_DOS_to_utf8(const std::string& DOS_str) {
 		std::string utf8_str{};
 		for (unsigned i = 0; i < 16; i++) {

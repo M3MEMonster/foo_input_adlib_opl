@@ -17,950 +17,992 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  *
  * fmk.cpp - FM-Kingtracker v1.06 (.FMK) player
- *           by Dmitry Smagin <dmitry.s.smagin@gmail.com>
- * 
+ *           by Ceroler Gray <cerolergray@gmail.com>
+ *
  * NOTES:
- * The player is based on the documentation provided with FMKING.EXE and
- * developed through ai-assisted reverse engineering
- * 
+ * The player is fully reverse engineered from FMKING.EXE
+ *
  * REFERENCES:
  * FM-Kingtracker (freeware) Copyright (c) 1998,1999 Sami Wilenius
  * https://web.archive.org/web/20050905064338/http://www.kolumbus.fi/sami.wilenius/
  *
  */
 
-#include <stdlib.h>
-#include <string.h>
-
 #include "fmk.h"
-#include "debug.h"
+#include <vector>
 
-/* OPL note frequency table.  The FMK note byte is packed as octave*16 +
-   semitone (NOT a linear index): block = note>>4, semitone = (note&0x0F)-1. */
-static const uint16_t g_fnum_tab[12] = {
-    0x159, 0x16D, 0x183, 0x19A, 0x1B3, 0x1CC,
-    0x1E8, 0x205, 0x223, 0x244, 0x267, 0x28B
+
+static const uint16_t g_fmk_fnum[12] = { 345,365,387,410,
+										 435,460,488,517,
+										 547,580,615,651 };
+
+static const uint8_t g_speed_table[16] = { 0, 1, 3, 5, 
+										   7, 9, 11, 13, 
+										   15, 17, 19, 21, 
+										   23, 25, 27, 29 };
+
+// N01 SINE WAVE LFO
+static const int8_t g_sine_lfo[256] = {
+	   1,    4,    7,   10,   13,   16,   20,   23,   26,   29,   32,   35,   38,   41,   44,   47,
+	  49,   52,   55,   58,   61,   63,   66,   69,   71,   74,   76,   79,   81,   84,   86,   88,
+	  90,   93,   95,   97,   99,  101,  103,  104,  106,  108,  109,  111,  112,  114,  115,  116,
+	 118,  119,  120,  121,  122,  123,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,
+	 127,  127,  127,  127,  126,  126,  125,  125,  124,  124,  123,  122,  121,  120,  119,  118,
+	 117,  116,  114,  113,  112,  110,  108,  107,  105,  103,  101,  100,   98,   96,   93,   91,
+	  89,   87,   85,   82,   80,   77,   75,   72,   70,   67,   65,   62,   59,   56,   53,   51,
+	  48,   45,   42,   39,   36,   33,   30,   27,   24,   21,   18,   15,   12,    8,    5,    2,
+	  -1,   -4,   -7,  -10,  -13,  -16,  -20,  -23,  -26,  -29,  -32,  -35,  -38,  -41,  -44,  -47,
+	 -49,  -52,  -55,  -58,  -61,  -63,  -66,  -69,  -71,  -74,  -76,  -79,  -81,  -84,  -86,  -88,
+	 -90,  -93,  -95,  -97,  -99, -101, -103, -104, -106, -108, -109, -111, -112, -114, -115, -116,
+	-118, -119, -120, -121, -122, -123, -123, -124, -125, -125, -126, -126, -126, -127, -127, -127,
+	-127, -127, -127, -127, -126, -126, -125, -125, -124, -124, -123, -122, -121, -120, -119, -118,
+	-117, -116, -114, -113, -112, -110, -108, -107, -105, -103, -101, -100,  -98,  -96,  -93,  -91,
+	 -89,  -87,  -85,  -82,  -80,  -77,  -75,  -72,  -70,  -67,  -65,  -62,  -59,  -56,  -53,  -51,
+	 -48,  -45,  -42,  -39,  -36,  -33,  -30,  -27,  -24,  -21,  -18,  -15,  -12,   -8,   -5,   -2
 };
 
-/* Signed sine LFO table and phase-increment table, reverse-engineered verbatim
-   from FMKING.EXE.  Vibrato and tremolo share both.  Each tick the 8-bit phase
-   advances by g_speedtab[x] (x = speed nibble); the offset is the signed table
-   value divided by a depth-dependent divisor (16-depth vibrato, 17-depth
-   tremolo; x86 idiv truncates toward zero). */
-static const signed char g_lfo_sine[256] = {
-     1,    4,    7,   10,   13,   16,   20,   23,   26,   29,   32,   35,   38,   41,   44,   47,
-    49,   52,   55,   58,   61,   63,   66,   69,   71,   74,   76,   79,   81,   84,   86,   88,
-    90,   93,   95,   97,   99,  101,  103,  104,  106,  108,  109,  111,  112,  114,  115,  116,
-   118,  119,  120,  121,  122,  123,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,
-   127,  127,  127,  127,  126,  126,  125,  125,  124,  124,  123,  122,  121,  120,  119,  118,
-   117,  116,  114,  113,  112,  110,  108,  107,  105,  103,  101,  100,   98,   96,   93,   91,
-    89,   87,   85,   82,   80,   77,   75,   72,   70,   67,   65,   62,   59,   56,   53,   51,
-    48,   45,   42,   39,   36,   33,   30,   27,   24,   21,   18,   15,   12,    8,    5,    2,
-    -1,   -4,   -7,  -10,  -13,  -16,  -20,  -23,  -26,  -29,  -32,  -35,  -38,  -41,  -44,  -47,
-   -49,  -52,  -55,  -58,  -61,  -63,  -66,  -69,  -71,  -74,  -76,  -79,  -81,  -84,  -86,  -88,
-   -90,  -93,  -95,  -97,  -99, -101, -103, -104, -106, -108, -109, -111, -112, -114, -115, -116,
-  -118, -119, -120, -121, -122, -123, -123, -124, -125, -125, -126, -126, -126, -127, -127, -127,
-  -127, -127, -127, -127, -126, -126, -125, -125, -124, -124, -123, -122, -121, -120, -119, -118,
-  -117, -116, -114, -113, -112, -110, -108, -107, -105, -103, -101, -100,  -98,  -96,  -93,  -91,
-   -89,  -87,  -85,  -82,  -80,  -77,  -75,  -72,  -70,  -67,  -65,  -62,  -59,  -56,  -53,  -51,
-   -48,  -45,  -42,  -39,  -36,  -33,  -30,  -27,  -24,  -21,  -18,  -15,  -12,   -8,   -5,   -2,
+// N02 RAMP DOWN LFO
+static const int8_t g_ramp_down_lfo[256] = {
+	 127,  126,  125,  124,  123,  122,  121,  120,  119,  118,  117,  116,  115,  114,  113,  112,
+	 111,  110,  109,  108,  107,  106,  105,  104,  103,  102,  101,  100,   99,   98,   97,   96,
+	  95,   94,   93,   92,   91,   90,   89,   88,   87,   86,   85,   84,   83,   82,   81,   80,
+	  79,   78,   77,   76,   75,   74,   73,   72,   71,   70,   69,   68,   67,   66,   65,   64,
+	  63,   62,   61,   60,   59,   58,   57,   56,   55,   54,   53,   52,   51,   50,   49,   48,
+	  47,   46,   45,   44,   43,   42,   41,   40,   39,   38,   37,   36,   35,   34,   33,   32,
+	  31,   30,   29,   28,   27,   26,   25,   24,   23,   22,   21,   20,   19,   18,   17,   16,
+	  15,   14,   13,   12,   11,   10,    9,    8,    7,    6,    5,    4,    3,    2,    1,    0,
+	  -1,   -2,   -3,   -4,   -5,   -6,   -7,   -8,   -9,  -10,  -11,  -12,  -13,  -14,  -15,  -16,
+	 -17,  -18,  -19,  -20,  -21,  -22,  -23,  -24,  -25,  -26,  -27,  -28,  -29,  -30,  -31,  -32,
+	 -33,  -34,  -35,  -36,  -37,  -38,  -39,  -40,  -41,  -42,  -43,  -44,  -45,  -46,  -47,  -48,
+	 -49,  -50,  -51,  -52,  -53,  -54,  -55,  -56,  -57,  -58,  -59,  -60,  -61,  -62,  -63,  -64,
+	 -65,  -66,  -67,  -68,  -69,  -70,  -71,  -72,  -73,  -74,  -75,  -76,  -77,  -78,  -79,  -80,
+	 -81,  -82,  -83,  -84,  -85,  -86,  -87,  -88,  -89,  -90,  -91,  -92,  -93,  -94,  -95,  -96,
+	 -97,  -98,  -99, -100, -101, -102, -103, -104, -105, -106, -107, -108, -109, -110, -111, -112,
+	-113, -114, -115, -116, -117, -118, -119, -120, -121, -122, -123, -124, -125, -126, -127, -127
 };
 
-static const uint8_t g_speedtab[17] = {
-    0, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31
+// N03 SQUARE WAVE LFO
+static const int8_t g_square_lfo[256] = {
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,
+	 127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127,  127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+	-127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127
 };
 
-static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-                  ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+// N04 ABS-SINE LFO
+static const int8_t g_abs_sine_lfo[256] = {
+	   3,    6,    9,   12,   16,   19,   22,   25,   28,   31,   34,   37,   40,   43,   46,   49,
+	  51,   54,   57,   60,   63,   65,   68,   71,   73,   76,   78,   81,   83,   85,   88,   90,
+	  92,   94,   96,   98,  100,  102,  104,  106,  107,  109,  111,  112,  113,  115,  116,  117,
+	 118,  120,  121,  122,  122,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,  127,
+	 127,  127,  127,  126,  126,  126,  125,  125,  124,  123,  122,  122,  121,  120,  118,  117,
+	 116,  115,  113,  112,  111,  109,  107,  106,  104,  102,  100,   98,   96,   94,   92,   90,
+	  88,   85,   83,   81,   78,   76,   73,   71,   68,   65,   63,   60,   57,   54,   51,   49,
+	  46,   43,   40,   37,   34,   31,   28,   25,   22,   19,   16,   12,    9,    6,    3,    0,
+	   3,    6,    9,   12,   16,   19,   22,   25,   28,   31,   34,   37,   40,   43,   46,   49,
+	  51,   54,   57,   60,   63,   65,   68,   71,   73,   76,   78,   81,   83,   85,   88,   90,
+	  92,   94,   96,   98,  100,  102,  104,  106,  107,  109,  111,  112,  113,  115,  116,  117,
+	 118,  120,  121,  122,  122,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,  127,
+	 127,  127,  127,  126,  126,  126,  125,  125,  124,  123,  122,  122,  121,  120,  118,  117,
+	 116,  115,  113,  112,  111,  109,  107,  106,  104,  102,  100,   98,   96,   94,   92,   90,
+	  88,   85,   83,   81,   78,   76,   73,   71,   68,   65,   63,   60,   57,   54,   51,   49,
+	  46,   43,   40,   37,   34,   31,   28,   25,   22,   19,   16,   12,    9,    6,    3,    0
+};
+
+// N05 PULSE-SINE LFO
+static const int8_t g_pulse_sine_lfo[256] = {
+	   1,    4,    7,   10,   13,   16,   20,   23,   26,   29,   32,   35,   38,   41,   44,   47,
+	  49,   52,   55,   58,   61,   63,   66,   69,   71,   74,   76,   79,   81,   84,   86,   88,
+	  90,   93,   95,   97,   99,  101,  103,  104,  106,  108,  109,  111,  112,  114,  115,  116,
+	 118,  119,  120,  121,  122,  123,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,
+	   1,    4,    7,   10,   13,   16,   20,   23,   26,   29,   32,   35,   38,   41,   44,   47,
+	  49,   52,   55,   58,   61,   63,   66,   69,   71,   74,   76,   79,   81,   84,   86,   88,
+	  90,   93,   95,   97,   99,  101,  103,  104,  106,  108,  109,  111,  112,  114,  115,  116,
+	 118,  119,  120,  121,  122,  123,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,
+	   1,    4,    7,   10,   13,   16,   20,   23,   26,   29,   32,   35,   38,   41,   44,   47,
+	  49,   52,   55,   58,   61,   63,   66,   69,   71,   74,   76,   79,   81,   84,   86,   88,
+	  90,   93,   95,   97,   99,  101,  103,  104,  106,  108,  109,  111,  112,  114,  115,  116,
+	 118,  119,  120,  121,  122,  123,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127,
+	   1,    4,    7,   10,   13,   16,   20,   23,   26,   29,   32,   35,   38,   41,   44,   47,
+	  49,   52,   55,   58,   61,   63,   66,   69,   71,   74,   76,   79,   81,   84,   86,   88,
+	  90,   93,   95,   97,   99,  101,  103,  104,  106,  108,  109,  111,  112,  114,  115,  116,
+	 118,  119,  120,  121,  122,  123,  123,  124,  125,  125,  126,  126,  126,  127,  127,  127
+};
+
+
+CfmkPlayer::CfmkPlayer(Copl* newopl) : CPlayer(newopl) {};
+CfmkPlayer::~CfmkPlayer() {
+	if(m_data) delete m_data;
+	if (_data) delete[] _data;
 }
 
-/* Copy a fixed-width, space-padded FMK name field: keep internal spaces,
-   stop at a NUL, and trim trailing padding spaces. */
-static void cpy_name(char *dst, const uint8_t *src, int n)
-{
-    int i;
-    for (i = 0; i < n && src[i]; i++)
-        dst[i] = (char)src[i];
-    while (i > 0 && dst[i - 1] == ' ') i--;
-    dst[i] = '\0';
+CPlayer* CfmkPlayer::factory(Copl* newopl) {
+	return new CfmkPlayer(newopl);
 }
 
-static void note_to_fb(uint8_t note, uint16_t *fnum, uint8_t *block)
-{
-    if (note < 1) { *fnum = 0; *block = 0; return; }
-    int semi = (note & 0x0F) - 1;
-    if (semi < 0) semi = 0;
-    if (semi > 11) semi = 11;
-    *fnum = g_fnum_tab[semi];
-    *block = (uint8_t)((note >> 4) & 0x07);
+void normalize_name(char* str) {
+	int i = 0;
+	for (; i < 28; i++) {
+		if (str[i] < 0x20 || str[i] == 0x7F) break;
+	}
+	while (i > 0 && str[i - 1] == 0x20) i--;
+
+	str[i] = '\0';
 }
 
-static void note_add_fb(uint8_t note, int add, uint16_t *fnum, uint8_t *block)
-{
-    if (note < 1) { *fnum = 0; *block = 0; return; }
-    int semi = (note & 0x0F) - 1;
-    if (semi < 0) semi = 0;
-    int oct = (note >> 4) & 0x07;
-    int a = oct * 12 + semi + add;
-    if (a < 0) a = 0;
-    oct = a / 12;
-    semi = a % 12;
-    if (oct > 7) oct = 7;
-    *fnum = g_fnum_tab[semi];
-    *block = (uint8_t)oct;
+void CfmkPlayer::fmk_opl_write(int reg, int val) {
+	opl->setchip(!!(reg & 0x100));
+	opl->write(reg & 0xFF, val);
+}
+void CfmkPlayer::fmk_opl_write(int ch, int val, int reg) {
+	if (ch == 0 || ch >= 19) return;
+	int real_reg = 0;
+	if (reg == 0xA0 || reg == 0xB0 || reg == 0xC0) {
+		real_reg = reg + (((ch - 1) % 9) | ((ch > 9) << 8));
+	}
+	else {
+		real_reg = reg + ((op_table[(ch - 1) % 9]) | ((ch > 9) << 8));
+	}
+	
+	opl->setchip(!!(real_reg & 0x100));
+	opl->write(real_reg & 0xFF, val);
 }
 
-/* signed LFO offset for the current phase (see table comment above). */
-static int lfo_value(uint8_t phase, int divisor)
-{
-    if (divisor < 1) divisor = 1;
-    return (int)g_lfo_sine[phase] / divisor;
+bool CfmkPlayer::load(const std::string& filename, const CFileProvider& fp) {
+	binistream* f = fp.open(filename);
+	if (!f) return false;
+	char magic[3]{ 0 };
+	f->setFlag(binio::BigEndian, false);
+	f->readString(magic, 3);
+	if (strncmp(magic, "FMK!", 3)) return false;
+	f->seek(60);
+	if (f->readInt(1) != 0xF4) return false;
+	m_is_newtype = f->readInt(1) - 1;
+	m_is_newtype ? m_tracks.resize(18) : m_tracks.resize(20);
+	for (std::vector<row_cell>& cell : m_cur_pattern_data) {
+		m_is_newtype ? cell.resize(18) : cell.resize(20);
+	}
+	f->seek(4);
+	f->readString(m_song_name, 28);
+	f->readString(m_composer_name, 28);
+	m_song_name[28] = '\0';
+	m_composer_name[28] = '\0';
+	normalize_name(m_song_name);
+	normalize_name(m_composer_name);
+	f->seek(62);
+	uint8_t global_vars = f->readInt(1);
+	m_if_stereo = global_vars & 0b00001;
+	m_if_opl3 = global_vars & 0b00010;
+	m_if_rhythm = global_vars & 0b00100;
+	m_global_tremolo = global_vars & 0b01000;
+	m_global_vibrato = global_vars & 0b10000;
+	f->seek(64);
+	m_initial_speed = f->readInt(1);
+	f->seek(74);
+	m_order_count = f->readInt(1);
+	m_instrument_count = f->readInt(1);
+	m_pattern_count = f->readInt(1);
+	size_t n = 0;
+	for (int i = 0; i < 5; i++) {
+		uint8_t pan_set = f->readInt(1);
+		for (int j = 0; j < 4 && n < m_tracks.size(); j++) {
+			switch ((pan_set & (0b11 << (j * 2))) >> (j * 2)) {
+			case 0:
+				m_tracks[n].init_pan_position = 0x20;
+				m_tracks[n].pan_position = 0x20;
+				break;
+			case 1:
+				m_tracks[n].init_pan_position = 0x30;
+				m_tracks[n].pan_position = 0x30;
+				break;
+			case 2:
+				m_tracks[n].init_pan_position = 0x10;
+				m_tracks[n].pan_position = 0x10;
+				break;
+			}
+			n++;
+		}
+	}
+	for (track& track : m_tracks) {
+		uint8_t init_setting = f->readInt(1);
+		track.type = init_setting & 0b111;
+		track.opl_ch = init_setting >> 3;
+	}
+	long order_pos = f->pos();
+	if (m_order_count) {
+		for (int i = 0; i < m_order_count; i++) {
+			uint8_t o = f->readInt(1);
+			if (o == 0xFF) break;
+			m_order_list.push_back(o);
+		}
+	}
+	f->seek(order_pos + m_order_count);
+	if (!m_order_list.size()) return false;
+	m_song_message_ptr = f->readInt(2);
+	std::vector<uint16_t> instr_ptr;
+	if (m_instrument_count) {
+		instr_ptr.resize(m_instrument_count);
+		m_instruments.resize(m_instrument_count);
+		f->readString((char*)instr_ptr.data(), m_instrument_count * 2);
+	}
+	if (m_pattern_count) {
+		m_pattern_ptr.resize(m_pattern_count);
+		f->readString((char*)m_pattern_ptr.data(), m_pattern_count * 4);
+	}
+	for (int i = 0; i < m_instrument_count; i++) {
+		f->seek(instr_ptr[i]);
+		f->readString((char*)m_instruments.data() + i*50, 50);
+	}
+	f->seek(0);
+	unsigned long filesize = fp.filesize(f);
+	_data = new unsigned char[filesize];
+	f->readString((char*)_data, filesize);
+	m_data = new binisstream(_data, filesize);
+	if (!m_data) return false;
+	m_data->setFlag(binio::BigEndian, false);
+	fp.close(f);
+	rewind(0);
+	return true;
+
+
 }
 
-static uint8_t vol_to_att(uint8_t vol)
-{
-    if (vol > 63) vol = 63;
-    return vol;
+
+
+void CfmkPlayer::rewind(int subsong) {
+	opl->init();
+	fmk_opl_write(0x1, 0x20);
+	fmk_opl_write(0x105, m_if_opl3);
+	fmk_opl_write(0x8, 0x40);
+	fmk_opl_write(0xBD, (m_global_tremolo << 7) | (m_global_vibrato << 6) | (m_if_rhythm << 5));
+	uint8_t four_op_enable = 0;
+	for (track& track : m_tracks) {
+		if (track.type == 6) {
+			if (track.opl_ch - 1 == 0 || track.opl_ch - 1 == 3) four_op_enable |= 0x1;
+			if (track.opl_ch - 1 == 1 || track.opl_ch - 1 == 4) four_op_enable |= 0x2;
+			if (track.opl_ch - 1 == 2 || track.opl_ch - 1 == 5) four_op_enable |= 0x4;
+			if (track.opl_ch - 1 == 9 || track.opl_ch - 1 == 12) four_op_enable |= 0x8;
+			if (track.opl_ch - 1 == 10 || track.opl_ch - 1 == 13) four_op_enable |= 0x10;
+			if (track.opl_ch - 1 == 11 || track.opl_ch - 1 == 14) four_op_enable |= 0x20;
+		}
+		if (m_if_stereo) {
+			fmk_opl_write((0xC0 + (track.opl_ch - 1) % 9) | ((track.opl_ch > 9) << 8), track.pan_position);
+		}
+		else {
+			fmk_opl_write((0xC0 + (track.opl_ch - 1) % 9) | ((track.opl_ch > 9) << 8), 0x30);
+		}
+	}
+	fmk_opl_write(0x104, four_op_enable);
+	m_song_end = false;
+	m_perm_tick = 0;
+	m_tick = 0;
+	m_current_speed = m_initial_speed;
+	m_current_order = 0;
+	m_target_row = 0;
+	for (auto& row : m_cur_pattern_data) {
+		std::fill(row.begin(), row.end(), row_cell{});
+	}
+	for (auto& t : m_tracks) {
+		uint8_t type = t.type;
+		uint8_t opl_ch = t.opl_ch;
+		uint8_t pan = t.init_pan_position;
+
+		t = track{};
+
+		t.type = type;
+		t.opl_ch = opl_ch;
+		t.init_pan_position = pan;
+		t.pan_position = pan;
+		t.LFO_TABLE_PTR = g_sine_lfo;
+	}
+	m_cur_row_index = 0;
+	new_pattern();
+	
 }
 
-/*** public methods **************************************/
-
-CPlayer *CfmkPlayer::factory(Copl *newopl)
-{
-    return new CfmkPlayer(newopl);
+bool CfmkPlayer::update() {
+	m_perm_tick++;
+	m_fifth_tick = !(m_perm_tick % 5);
+	m_row_start = 0;
+	if (!m_tick) {
+		handle_row();
+	}
+	for (auto& track : m_tracks) {
+		if (!track.cur_cmd || track.type == 7) continue;
+		handle_effects(track);
+	}
+	m_tick++;
+	if (m_tick >= m_current_speed) {
+		m_tick = 0;
+		next_row();
+	}
+	return !m_song_end;
 }
 
-CfmkPlayer::CfmkPlayer(Copl *newopl)
-    : CPlayer(newopl), m_data(0), m_size(0)
-{
-    m_song_name[0] = 0;
-    m_composer[0] = 0;
+void CfmkPlayer::next_row() {
+	if (!m_break && m_cur_row_index < 63) {
+		m_cur_row_index++;
+		return;
+	}
 
-    /* Song header defaults; parse() overwrites these from the file. */
-    m_file_type = 0;
-    m_global = 0;
-    m_base_speed = 50;
-    m_init_speed = 0;
-    m_order_len = 0;
-    m_num_instrs = 0;
-    m_num_patterns = 0;
-    m_num_tracks = 0;
+	if (!m_break) m_current_order++;
 
-    memset(m_track_pan, 0, sizeof(m_track_pan));
-    memset(m_track_type, 0, sizeof(m_track_type));
-    memset(m_track_opl, 0, sizeof(m_track_opl));
-    memset(m_order, 0, sizeof(m_order));
-    memset(m_pat_ptr, 0, sizeof(m_pat_ptr));
-    memset(m_instr_ptr, 0, sizeof(m_instr_ptr));
-    memset(m_instrs, 0, sizeof(m_instrs));
-
-    /* Replayer state; rewind() resets all of this again before playback. */
-    m_pos_order = 0;
-    m_cur_pattern = 0;
-    m_row = 0;
-    m_tick = 0;
-    m_speed = 6;
-    m_opl3 = 0;
-    m_stereo = 0;
-    m_rhythm = 0;
-    m_song_end = 0;
-    m_cur_chip = -1;
-
-    memset(m_regs, 0, sizeof(m_regs));
-    memset(m_ch, 0, sizeof(m_ch));
-    memset(m_cells, 0, sizeof(m_cells));
-    memset(m_pat_cache, 0, sizeof(m_pat_cache));
-    memset(m_pat_loaded, 0, sizeof(m_pat_loaded));
+	m_break = false;
+	new_pattern();
 }
 
-CfmkPlayer::~CfmkPlayer()
-{
-    if (m_data) free(m_data);
+void CfmkPlayer::new_pattern() {
+	if (m_current_order >= m_order_list.size()) {
+		m_song_end = true;
+		return;
+	}
+	size_t cur_pattern = m_order_list[m_current_order];
+	if (cur_pattern > 0x3F || cur_pattern >= m_pattern_ptr.size()) {
+		m_song_end = true;
+		return;
+	}
+	m_cur_row_index = m_target_row;
+	m_target_row = 0;
+	for (auto& row : m_cur_pattern_data) {
+		std::fill(row.begin(), row.end(), row_cell{});
+	}
+	m_data->seek(m_pattern_ptr[cur_pattern]);
+	m_data->readInt(2);
+	uint8_t* row_ptr = (uint8_t*)(_data + m_data->pos());
+	for (std::vector<row_cell>& row : m_cur_pattern_data) {
+		if (!(*row_ptr)) {
+			row_ptr++;
+			continue;
+		}
+		while (*row_ptr) {
+			uint8_t follow_bytes = 1;
+			uint8_t cur_track = (*row_ptr & 0b000'11111) - 1;
+			if (*row_ptr & 0b001'00000) {
+				row[cur_track].note = *(row_ptr + 1);
+				row[cur_track].instr = *(row_ptr + 2);
+				follow_bytes += 2;
+			}
+			if (*row_ptr & 0b010'00000) {
+				row[cur_track].vol = *(row_ptr + follow_bytes);
+				follow_bytes += 1;
+			}
+			else {
+				row[cur_track].vol = 0xFF;
+			}
+			if (*row_ptr & 0b100'00000) {
+				uint8_t cmd = *(row_ptr + follow_bytes);
+				if (cmd < 0x16) row[cur_track].cmd = cmd;
+				row[cur_track].cmd_info = *(row_ptr + follow_bytes + 1);
+				follow_bytes += 2;
+			}
+			row_ptr += follow_bytes;
+		}
+		row_ptr++;
+		
+	}
 }
 
-bool CfmkPlayer::load(const std::string &filename, const CFileProvider &fp)
-{
-    binistream *f = fp.open(filename);
-    if (!f) return false;
+void CfmkPlayer::handle_row() {
+	m_row_start = 1;
+	for (int i = 0; i < m_tracks.size(); i++) {
+		int opl_ch = m_tracks[i].opl_ch;
+		if (opl_ch > 19) continue;
+		uint8_t row_instr_index = 0;
+		row_cell& cur_cell = m_cur_pattern_data[m_cur_row_index][i];
+		if (cur_cell.instr < 0xFD && m_tracks[i].cur_instr_index != (cur_cell.instr - 1)) {
+			row_instr_index = cur_cell.instr - 1;
+			if (row_instr_index >= 0x63) row_instr_index = 0;
+			m_tracks[i].key_on = 1;
+			m_tracks[i].cur_instr_Mam = m_instruments[row_instr_index].Mam;
+			m_tracks[i].cur_instr_Cam = m_instruments[row_instr_index].Cam;
+			m_tracks[i].cur_instr_Mat = m_instruments[row_instr_index].Mat;
+			m_tracks[i].cur_instr_Cat = m_instruments[row_instr_index].Cat;
+			m_tracks[i].cur_instr_Msu = m_instruments[row_instr_index].Msu;
+			m_tracks[i].cur_instr_Csu = m_instruments[row_instr_index].Csu;
+			m_tracks[i].cur_instr_Mle = m_instruments[row_instr_index].Mle;
+			m_tracks[i].cur_instr_Cle = m_instruments[row_instr_index].Cle;
+			m_tracks[i].base_Mle = m_tracks[i].cur_instr_Mle;
+			m_tracks[i].base_Cle = m_tracks[i].cur_instr_Cle;
+			m_tracks[i].cur_instr_Mwa = m_instruments[row_instr_index].Mwa;
+			m_tracks[i].cur_instr_Cwa = m_instruments[row_instr_index].Cwa;
+			m_tracks[i].cur_instr_index = row_instr_index;
+			m_tracks[i].cur_instr_Fee = m_instruments[row_instr_index].Fee;
+			m_tracks[i].cur_cmd = cur_cell.cmd;
+			if (cur_cell.cmd_info) m_tracks[i].cur_cmd_info = cur_cell.cmd_info;
+			m_tracks[i].cur_vol = cur_cell.vol;
+			m_tracks[i].track_tick = 0;
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Cam, 0x23);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Cle, 0x43);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Cat, 0x63);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Csu, 0x83);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Cwa, 0xE3);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Mam, 0x20);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Mle, 0x40);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Mat, 0x60);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Msu, 0x80);
+			fmk_opl_write(opl_ch, m_instruments[row_instr_index].Mwa, 0xE0);
+			uint8_t row_vol = cur_cell.vol;
+			if (cur_cell.vol > 0x3F) row_vol = 0;
+			m_tracks[i].cur_vol = row_vol;
+			uint8_t new_Mvol = (m_instruments[m_tracks[i].cur_instr_index].Mle & 0x3F) + row_vol;
+			if (new_Mvol < 0) new_Mvol = 0;
+			if (new_Mvol > 0x3F) new_Mvol = 0x3F;
+			m_tracks[i].cur_instr_Mle = m_tracks[i].cur_instr_Mle & 0xC0 | new_Mvol;
+			m_tracks[i].base_Mle = m_tracks[i].cur_instr_Mle;
+			fmk_opl_write(opl_ch, m_tracks[i].cur_instr_Mle, 0x40);
+			uint8_t new_Cvol = (m_instruments[m_tracks[i].cur_instr_index].Cle & 0x3F) + row_vol;
+			if (new_Cvol < 0) new_Cvol = 0;
+			if (new_Cvol > 0x3F) new_Cvol = 0x3F;
+			m_tracks[i].cur_instr_Cle = m_tracks[i].cur_instr_Cle & 0xC0 | new_Cvol;
+			fmk_opl_write(opl_ch, m_tracks[i].cur_instr_Cle, 0x43);
+			m_tracks[i].base_Cle = m_tracks[i].cur_instr_Cle;
+			uint8_t new_C0 = (m_instruments[row_instr_index].Fee & 0xF) | m_tracks[i].pan_position;
+			fmk_opl_write(opl_ch, new_C0, 0xC0);
+		}
+		if (cur_cell.note < 0xF0) {
+			m_tracks[i].phase = 0;
+			m_tracks[i].new_target_note = cur_cell.note;
+			if (cur_cell.cmd != 7) {
+				m_tracks[i].fnum = 0;
+				m_tracks[i].note = cur_cell.note;
+				uint8_t base_freq = cur_cell.note & 0xF;
+				m_tracks[i].fnum = g_fmk_fnum[base_freq - 1];
+			}
 
-    if (!fp.extension(filename, ".fmk")) {
-        AdPlug_LogWrite("CfmkPlayer::load(\"%s\"): Not an FMK file!\n", filename.c_str());
-        fp.close(f);
-        return false;
-    }
-
-    unsigned long fsize = fp.filesize(f);
-    if (fsize < 64 || fsize > (1UL << 20)) {
-        fp.close(f);
-        return false;
-    }
-
-    if (m_data) { free(m_data); m_data = 0; }
-    m_data = (uint8_t *)malloc(fsize);
-    if (!m_data) { fp.close(f); return false; }
-    for (unsigned long i = 0; i < fsize; i++)
-        m_data[i] = (uint8_t)f->readInt(1);
-    m_size = (size_t)fsize;
-    fp.close(f);
-
-    if (!parse()) {
-        free(m_data); m_data = 0; m_size = 0;
-        return false;
-    }
-
-    rewind(0);
-    return true;
+		}
+		if (cur_cell.cmd) {
+			m_tracks[i].cur_cmd = cur_cell.cmd;
+			if (!cur_cell.cmd_info) {
+				m_tracks[i].zero_effect_val = 1;
+			}
+			else {
+				m_tracks[i].cur_cmd_info = cur_cell.cmd_info;
+			}
+		}
+		else {
+			m_tracks[i].zero_effect_val = 0;
+			if (m_tracks[i].effect_active) {
+				if (m_tracks[i].type==0 || m_tracks[i].type==6) {
+					fmk_opl_write(opl_ch, m_tracks[i].fnum & 0xFF, 0xA0);
+					uint8_t new_B0 = ((m_tracks[i].note & 0x70) >> 2) | (((m_tracks[i].fnum & 0x300) >> 8) & 0xFF);
+					if (m_tracks[i].key_on) new_B0 |= 0x20;
+					fmk_opl_write(opl_ch, new_B0, 0xB0);
+				}
+				m_tracks[i].effect_active = 0;
+				m_tracks[i].cur_cmd = 0;
+			}
+		}
+		if (cur_cell.cmd != 7) {
+			if (cur_cell.note < 0xFD) {
+				m_tracks[i].track_tick = 0;
+				fmk_opl_write(opl_ch, 0x1C, 0xB0);
+				fmk_opl_write(opl_ch, g_fmk_fnum[(cur_cell.note & 0xF) - 1] & 0xFF, 0xA0);
+				uint8_t new_B0 = ((cur_cell.note & 0x70) >> 2) | ((g_fmk_fnum[(cur_cell.note & 0xF) - 1] & 0x300) >> 8);
+				if (m_tracks[i].type==0 || m_tracks[i].type==6) {
+					if (m_tracks[i].type!=7) fmk_opl_write(opl_ch, new_B0 | 0x20, 0xB0);
+				}
+				else {
+					fmk_opl_write(opl_ch, new_B0, 0xB0);
+					cur_cell.note = 0;
+				}
+				m_tracks[i].key_on = 1;
+				m_tracks[i].track_tick = 0;
+			}
+			else if (cur_cell.note == 0xFE && (m_tracks[i].type==0 || m_tracks[i].type==6)) {
+				uint8_t new_B0 = ((m_tracks[i].note & 0x70) >> 2) | ((g_fmk_fnum[(m_tracks[i].note & 0xF) - 1] & 0x300) >> 8);
+				fmk_opl_write(opl_ch, new_B0 & 0xDF, 0xB0);
+				m_tracks[i].key_on = 0;
+			}
+		}
+		if (m_tracks[i].cur_vol == cur_cell.vol) continue;
+		if (m_tracks[i].cur_instr_index >= m_instruments.size()) continue;
+		if (cur_cell.vol < 0x40) {
+			m_tracks[i].cur_vol = cur_cell.vol;
+			uint8_t new_Mvol = (m_instruments[m_tracks[i].cur_instr_index].Mle & 0x3F) + cur_cell.vol;
+			if (new_Mvol < 0) new_Mvol = 0;
+			if (new_Mvol > 0x3F) new_Mvol = 0x3F;
+			m_tracks[i].cur_instr_Mle = (m_tracks[i].cur_instr_Mle & 0xC0) | new_Mvol;
+			m_tracks[i].base_Mle = m_tracks[i].cur_instr_Mle;
+			fmk_opl_write(opl_ch, m_tracks[i].cur_instr_Mle, 0x40);
+			uint8_t new_Cvol = (m_instruments[m_tracks[i].cur_instr_index].Cle & 0x3F) + cur_cell.vol;
+			if (new_Cvol < 0) new_Cvol = 0;
+			if (new_Cvol > 0x3F) new_Cvol = 0x3F;
+			m_tracks[i].cur_instr_Cle = (m_tracks[i].cur_instr_Cle & 0xC0) | new_Cvol;
+			fmk_opl_write(opl_ch, m_tracks[i].cur_instr_Cle, 0x43);
+			m_tracks[i].base_Cle = m_tracks[i].cur_instr_Cle;
+		}
+		else {
+			if (cur_cell.vol != 0xFF || cur_cell.instr >= 0x64) continue;
+				fmk_opl_write(opl_ch, m_instruments[m_tracks[i].cur_instr_index].Mle, 0x40);
+				m_tracks[i].base_Mle = m_instruments[m_tracks[i].cur_instr_index].Mle;
+				m_tracks[i].cur_instr_Mle = m_instruments[m_tracks[i].cur_instr_index].Mle;
+				fmk_opl_write(opl_ch, m_instruments[m_tracks[i].cur_instr_index].Cle, 0x43);
+				m_tracks[i].base_Cle = m_instruments[m_tracks[i].cur_instr_index].Cle;
+				m_tracks[i].cur_instr_Cle = m_instruments[m_tracks[i].cur_instr_index].Cle;
+				m_tracks[i].cur_vol = cur_cell.vol;
+		}
+	}
+	return;
 }
 
-/* Parse the FMK header, order list, instrument/pattern pointers and
-   instruments into the member state.  Returns false on a bad signature. */
-bool CfmkPlayer::parse()
-{
-    const uint8_t *d = m_data;
+void CfmkPlayer::handle_effects(track& track) {
+	track.effect_active = 1;
+	int opl_ch = track.opl_ch;
+	switch (track.cur_cmd) {
+	case 1: /*Speed Change (Axx)*/
+		if (!m_row_start) return;
+		m_tick = 0;
+		m_current_speed = track.cur_cmd_info;
+		return;
+	case 2: /* Break pattern (Bxx)*/
+		if (!m_row_start) return;
+		m_tick = m_current_speed - 1;
+		m_current_order = track.cur_cmd_info;
+		m_break = true;
+		if (m_current_order > 0xFE) m_current_order = 0;
+		if (track.zero_effect_val) m_current_order = 0;
+		return;
+	case 4: /*Volume slides (Dxx)*/
+	{
+		bool Dxx_need_apply = true;
+		bool fine = false;
+		if (track.cur_instr_index >= m_instruments.size()) return;
+		if (((track.cur_cmd_info & 0xF0) == 0xF0) || ((track.cur_cmd_info & 0xF) == 0xF)) fine = true;
+		Dxx_need_apply = m_row_start;
+		if (fine && !Dxx_need_apply) return;
+		int Dxx_new_vol = 0;
+		if (track.cur_vol == 0xFF)  track.cur_vol = 0;
+		if (track.cur_vol > 0x3F) track.cur_vol = 0x3F;
+		if (((track.cur_cmd_info & 0xF) != 0xF) && (track.cur_cmd_info & 0xF)) {
+			Dxx_new_vol = track.cur_vol + (track.cur_cmd_info & 0xF);
+		}
+		if (((track.cur_cmd_info & 0xF0) != 0xF0) && (track.cur_cmd_info & 0xF0)) {
+			Dxx_new_vol |= track.cur_vol - ((track.cur_cmd_info & 0xF0) >> 4);
+		}
+		if (Dxx_new_vol < 0) Dxx_new_vol = 0;
+		if (Dxx_new_vol > 0x3F) Dxx_new_vol = 0x3F;
+		if (!m_fifth_tick && !fine) return;
+		track.cur_vol = Dxx_new_vol;
+		uint8_t Dxx_new_le = 0;
+		Dxx_new_le = ((m_instruments[track.cur_instr_index].Mle & 0x3F) + Dxx_new_vol) & 0xFF;
+		if (Dxx_new_le < 0 || Dxx_new_le > 0x3F) Dxx_new_le = 0x3F;
+		track.cur_instr_Mle = (track.cur_instr_Mle & 0xC0) | (Dxx_new_le & 0x3F);
+		track.base_Mle = Dxx_new_le;
+		fmk_opl_write(opl_ch, track.cur_instr_Mle, 0x40);
+		Dxx_new_le = 0;
+		Dxx_new_le = ((m_instruments[track.cur_instr_index].Cle & 0x3F) + Dxx_new_vol) & 0xFF;
+		if (Dxx_new_le < 0 || Dxx_new_le > 0x3F) Dxx_new_le = 0x3F;
+		track.cur_instr_Cle = (track.cur_instr_Cle & 0xC0) | (Dxx_new_le & 0x3F);
+		track.base_Cle = Dxx_new_le;
+		fmk_opl_write(opl_ch, track.cur_instr_Cle, 0x43);
+		return;
+	}
+	case 5: /*Note slide down (Exx)*/
+	{
+		bool Exx_need_apply = 1;
+		if ((track.cur_cmd_info & 0xF0) == 0xF0) {
+			if (!m_row_start) Exx_need_apply = 0; else Exx_need_apply = 1;
+		}
+		if (!Exx_need_apply) return;
+		if ((track.cur_cmd_info & 0xF0) == 0xF0) {
+			track.fnum -= track.cur_cmd_info & 0xF;
+		}
+		else {
+			track.fnum -= track.cur_cmd_info;
+		}
+		if (track.fnum < 0x156) {
+			if (((track.note & 0xF0) >> 4) > 0) {
+				track.fnum = 0x2AC - (0x156 - track.fnum);
+				uint8_t Exx_new_block = ((track.note & 0xF0) >> 4) - 1;
+				track.note = (Exx_new_block << 4) | (track.note & 0xF);
+			}
+			else {
+				track.fnum = 0x156;
+			}
+		}
+		fmk_opl_write(opl_ch, track.fnum & 0xFF, 0xA0);
+		uint8_t Exx_new_B0 = ((track.fnum & 0x300) >> 8) | ((track.note & 0x70) >> 2);
+		if (track.key_on) Exx_new_B0 |= 0x20;
+		fmk_opl_write(opl_ch, Exx_new_B0, 0xB0);
+		return;
+	}
+	case 6: /*Note slide up (Fxx)*/
+	{
+		bool Fxx_need_apply = 1;
+		if ((track.cur_cmd_info & 0xF0) == 0xF0) {
+			if (!m_row_start) Fxx_need_apply = 0; else Fxx_need_apply = 1;
+		}
+		if (!Fxx_need_apply) return;
+		if ((track.cur_cmd_info & 0xF0) == 0xF0) {
+			track.fnum += track.cur_cmd_info & 0xF;
+		}
+		else {
+			track.fnum += track.cur_cmd_info;
+		}
+		if (track.fnum > 0x2AC) {
+			if (((track.note & 0xF0) >> 4) < 7) {
+				track.fnum = track.fnum - 0x2AC + 0x156;
+				uint8_t Fxx_new_block = ((track.note & 0xF0) >> 4) + 1;
+				track.note = (Fxx_new_block << 4) | (track.note & 0xF);
+			}
+			else {
+				track.fnum = 0x2AC;
+			}
+		}
+		fmk_opl_write(opl_ch, track.fnum & 0xFF, 0xA0);
+		uint8_t Fxx_new_B0 = ((track.fnum & 0x300) >> 8) | ((track.note & 0x70) >> 2);
+		if (track.key_on) Fxx_new_B0 |= 0x20;
+		fmk_opl_write(opl_ch, Fxx_new_B0, 0xB0);
+		return;
+	}
+	case 7: /*Tone portamento (Gxx)*/
+	{
+		if (track.new_target_note < 0xF0) {
+			track.target_fnum = g_fmk_fnum[(track.new_target_note & 0xF) - 1];
+			track.target_note = track.new_target_note;
+			if (((track.target_note & 0xF0) >> 4) < ((track.note & 0xF0) >> 4)) {
+				track.slide_direction = 0;
+			}
+			else if (((track.target_note & 0xF0) >> 4) > ((track.note & 0xF0) >> 4)) {
+				track.slide_direction = 1;
+			}
+			else if ((track.target_note & 0xF) > (track.note & 0xF)) {
+				track.slide_direction = 1;
+			}
+			else {
+				track.slide_direction = 0;
+			}
+			track.new_target_note = 0xFF;
+		}
+		if (track.slide_direction == 1) {
+			track.fnum += track.cur_cmd_info;
+			if (track.fnum >= track.target_fnum) {
+				if ((track.note & 0xF0) == (track.target_note & 0xF0)) {
+					track.fnum = track.target_fnum;
+				}
+				if (track.fnum > 0x2AC) {
+					if (((track.note & 0xF0) >> 4) < 7) {
+						track.fnum = track.fnum - 0x2AC + 0x156;
+						uint8_t Gxx_new_block = ((track.note & 0xF0) >> 4) + 1;
+						track.note = (Gxx_new_block << 4) | (track.note & 0xF);
+					}
+					else {
+						track.fnum = 0x2AC;
+					}
+				}
+			}
+		}
+		else {
+			if ((track.cur_cmd_info & 0xF0) != 0xF0) {
+				track.fnum -= track.cur_cmd_info;
+			}
+			if (track.fnum <= track.target_fnum) {
+				if ((track.note & 0xF0) == (track.target_note & 0xF0)) {
+					track.fnum = track.target_fnum;
+				}
+				if (track.fnum < 0x156) {
+					if (((track.note & 0xF0) >> 4) > 0) {
+						track.fnum = 0x2AC - (0x156 - track.fnum);
+						uint8_t Gxx_new_block = ((track.note & 0xF0) >> 4) - 1;
+						track.note = (Gxx_new_block << 4) | (track.note & 0xF);
+					}
+					else {
+						track.fnum = 0x156;
+					}
+				}
+			}
+		}
+		fmk_opl_write(opl_ch, track.fnum & 0xFF, 0xA0);
+		uint8_t Gxx_new_B0 = ((track.fnum & 0x300) >> 8) | ((track.note & 0x70) >> 2);
+		Gxx_new_B0 |= 0x20;
+		fmk_opl_write(opl_ch, Gxx_new_B0, 0xB0);
+		return;
+	}
+	case 8: /*Vibrato (Hxx)*/
+	{
+		uint16_t Hxx_mod_fnum = track.fnum + track.LFO_TABLE_PTR[track.phase] / (15 - (track.cur_cmd_info & 0xF) + 1);
+		uint8_t Hxx_speed = g_speed_table[(track.cur_cmd_info & 0xF0) >> 4];
+		track.phase = (track.phase + Hxx_speed) & 0xFF;
+		fmk_opl_write(opl_ch, Hxx_mod_fnum & 0xFF, 0xA0);
+		uint8_t Hxx_mod_B0 = ((Hxx_mod_fnum & 0x300) >> 8) | ((track.note & 0x70) >> 2);
+		if (track.key_on) Hxx_mod_B0 |= 0x20;
+		fmk_opl_write(opl_ch, Hxx_mod_B0, 0xB0);
+		return;
+	}
+	case 9: /*Retrig (Ixx)*/
+	{
+		uint8_t Ixx_new_B0 = 0;
+		Ixx_new_B0 = ((track.fnum & 0x300) >> 8) | ((track.note & 0x70) >> 2);
+		if (!(track.track_tick & 0x80)) {
+			track.track_tick++;
+			if ((track.track_tick & 0x7F) > ((track.cur_cmd_info & 0x7F) - 1)) {
+				track.track_tick = 0x80;
+				Ixx_new_B0 &= 0xDF;
+				fmk_opl_write(opl_ch, Ixx_new_B0, 0xB0);
+			}
 
-    if (memcmp(d, "FMK!", 4) != 0) return false;
-    if (d[60] != 0xF4) return false;
-
-    /* header text fields, each 28 bytes, space-padded */
-    cpy_name(m_song_name, d + 4, 28);
-    cpy_name(m_composer, d + 32, 28);
-
-    m_file_type    = d[61];
-    m_global       = d[62];
-    m_base_speed   = d[63];
-    m_init_speed   = d[64];
-    m_order_len    = d[74];
-    m_num_instrs   = d[75];
-    m_num_patterns = d[76];
-
-    m_num_tracks = (m_file_type >= 2) ? 18 : 20;
-
-    /* track pan: 5 bytes hold 4 tracks each */
-    size_t p = 77;
-    for (int i = 0; i < m_num_tracks; i++) {
-        uint8_t b = d[p + i / 4];
-        int shift = (i % 4) * 2;
-        m_track_pan[i] = (b >> shift) & 0x03;
-    }
-
-    /* track settings: one byte per track, starting at offset 82 */
-    p = 82;
-    for (int i = 0; i < m_num_tracks; i++) {
-        uint8_t v = d[p + i];
-        m_track_type[i] = v & 0x07;
-        m_track_opl[i]  = (v >> 3) & 0x1F;
-    }
-    p = 82 + m_num_tracks;
-
-    /* order list */
-    for (int i = 0; i < m_order_len && i < 255; i++)
-        m_order[i] = d[p + i];
-    p += m_order_len;
-
-    /* song message pointer (word) - skipped */
-    p += 2;
-
-    /* instrument pointers */
-    for (int i = 0; i < m_num_instrs && (unsigned)i < FMK_MAX_INSTRS; i++) {
-        m_instr_ptr[i] = rd16(d + p);
-        p += 2;
-    }
-
-    /* pattern pointers (long) */
-    for (int i = 0; i < m_num_patterns && (unsigned)i < FMK_MAX_PATTERNS; i++) {
-        m_pat_ptr[i] = rd32(d + p);
-        p += 4;
-    }
-
-    /* load instruments */
-    memset(m_instrs, 0, sizeof(m_instrs));
-    for (int i = 0; i < m_num_instrs && (unsigned)i < FMK_MAX_INSTRS; i++) {
-        uint32_t off = m_instr_ptr[i];
-        if (off == 0 || off + 50 > m_size) continue;
-        const uint8_t *id = d + off;
-        fmk_instr_t *ins = &m_instrs[i];
-        for (int r = 0; r < (int)FMK_INST_REGS; r++)
-            ins->regs[r] = id[39 + r];  // 39..49: 20h,23h,40h,43h,60h,63h,80h,83h,E0h,E3h,C0h
-    }
-
-    return true;
+		}
+		else {
+			track.track_tick++;
+			if ((track.track_tick & 0x7F) > ((track.cur_cmd_info & 0x7F) - 1)) {
+				track.track_tick = 0;
+				Ixx_new_B0 |= 0x20;
+				fmk_opl_write(opl_ch, Ixx_new_B0, 0xB0);
+			}
+		}
+		return;
+	}
+	case 10: /*Arpeggio (Jxx)*/
+	{
+		track.track_tick++;
+		if (track.track_tick > 2) track.track_tick = 0;
+		uint8_t Jxx_new_note = 0;
+		if (!(track.track_tick)) {
+			Jxx_new_note = track.note & 0xF;
+		}
+		else {
+			if (track.track_tick == 1) {
+				Jxx_new_note = (track.note & 0xF) + ((track.cur_cmd_info & 0xF0) >> 4);
+			}
+			else {
+				Jxx_new_note = (track.note & 0xF) + ((track.cur_cmd_info & 0xF));
+			}
+		}
+		uint8_t delta_pitch = 0;
+		if (Jxx_new_note > 0xC) delta_pitch = 4;
+		if (Jxx_new_note > 0x18) delta_pitch = 8;
+		fmk_opl_write(opl_ch, g_fmk_fnum[(Jxx_new_note - 1) % 12] & 0xFF, 0xA0);
+		uint8_t Jxx_new_B0 = ((g_fmk_fnum[(Jxx_new_note - 1) % 12] & 0x300) >> 8) | (((track.note & 0x70) >> 2) + delta_pitch);
+		fmk_opl_write(opl_ch, Jxx_new_B0 | 0x20, 0xB0);
+		return;
+	}
+	case 14: /*Set waveform (N0x)*/
+	{
+		bool N0x_need_apply;
+		if (!m_row_start) N0x_need_apply = 0; else N0x_need_apply = 1;
+		if (!N0x_need_apply) return;
+		switch (track.cur_cmd_info) {
+		case 1:
+			track.LFO_TABLE_PTR = g_sine_lfo;
+			return;
+		case 2:
+			track.LFO_TABLE_PTR = g_ramp_down_lfo;
+			return;
+		case 3:
+			track.LFO_TABLE_PTR = g_square_lfo;
+			return;
+		case 4:
+			track.LFO_TABLE_PTR = g_abs_sine_lfo;
+			return;
+		case 5:
+			track.LFO_TABLE_PTR = g_pulse_sine_lfo;
+			return;
+		}
+		return;
+	}
+	case 16: /*Break to row (Pxx)*/
+		if (!m_row_start) return;
+		if (m_current_order >= 0xFE) return;
+		m_break = true;
+		m_tick = m_current_speed - 1;
+		m_current_order++;
+		if (track.cur_cmd_info == 0xFF) track.cur_cmd_info = 0;
+		if (track.zero_effect_val) track.cur_cmd_info = 0;
+		if (track.cur_cmd_info >= 0x3F) return;
+		m_target_row = track.cur_cmd_info;
+		return;
+	case 20: /*Modulator volume (Txx)*/
+		if (!m_row_start) return;
+		track.cur_instr_Mle = (~track.cur_cmd_info & 0x3F) | (track.cur_instr_Mle & 0xC0);
+		fmk_opl_write(opl_ch, track.cur_instr_Mle, 0x40);
+		return;
+	case 21: /*Carrier volume (Uxx)*/
+		if (!m_row_start) return;
+		track.cur_instr_Cle = (~track.cur_cmd_info & 0x3F) | (track.cur_instr_Cle & 0xC0);
+		fmk_opl_write(opl_ch, track.cur_instr_Cle, 0x43);
+		return;
+	case 13: /*Modulator param (Mxx)*/
+	{
+		if (!m_row_start) return;
+		switch ((track.cur_cmd_info & 0xF0) >> 4) {
+		case 1:
+			track.cur_instr_Mam = (track.cur_instr_Mam & 0xF0) | (track.cur_cmd_info & 0xF);
+			fmk_opl_write(opl_ch, track.cur_instr_Mam, 0x20);
+			return;
+		case 2:
+			track.cur_instr_Mle = (track.cur_instr_Mle & 0x3F) | ((track.cur_cmd_info & 0x3) << 6);
+			fmk_opl_write(opl_ch, track.cur_instr_Mle, 0x40);
+			return;
+		case 3:
+			track.cur_instr_Mat = (track.cur_instr_Mat & 0xF) | ((track.cur_cmd_info & 0xF) << 4);
+			fmk_opl_write(opl_ch, track.cur_instr_Mat, 0x60);
+			return;
+		case 4:
+			track.cur_instr_Mat = (track.cur_instr_Mat & 0xF0) | (track.cur_cmd_info & 0xF);
+			fmk_opl_write(opl_ch, track.cur_instr_Mat, 0x60);
+			return;
+		case 5:
+			track.cur_instr_Msu = (track.cur_instr_Msu & 0xF) | ((track.cur_cmd_info & 0xF) << 4);
+			fmk_opl_write(opl_ch, track.cur_instr_Msu, 0x80);
+			return;
+		case 6:
+			track.cur_instr_Msu = (track.cur_instr_Msu & 0xF0) | (track.cur_cmd_info & 0xF);
+			fmk_opl_write(opl_ch, track.cur_instr_Msu, 0x80);
+			return;
+		case 7:
+			track.cur_instr_Mwa = (track.cur_instr_Mwa & 0xF8) | (track.cur_cmd_info & 0x7);
+			fmk_opl_write(opl_ch, track.cur_instr_Mwa, 0xE0);
+			return;
+		case 8:
+			track.cur_instr_Fee = (track.cur_instr_Fee & 0x1) | (((track.cur_cmd_info & 0x7) << 1));
+			uint8_t Mxx_new_Fee = 0;
+			Mxx_new_Fee = (track.cur_instr_Fee & 0xF) | track.pan_position;
+			fmk_opl_write(opl_ch, Mxx_new_Fee, 0xC0);
+			return;
+		}
+		return;
+	}
+	case 3: /*Carrier param (Cxx)*/
+	{
+		if (!m_row_start) return;
+		switch ((track.cur_cmd_info & 0xF0) >> 4) {
+		case 1:
+			track.cur_instr_Cam = (track.cur_instr_Cam & 0xF0) | (track.cur_cmd_info & 0xF);
+			fmk_opl_write(opl_ch, track.cur_instr_Cam, 0x23);
+			return;
+		case 2:
+			track.cur_instr_Cle = (track.cur_instr_Cle & 0x3F) | ((track.cur_cmd_info & 0x3) << 6);
+			fmk_opl_write(opl_ch, track.cur_instr_Cle, 0x43);
+			return;
+		case 3:
+			track.cur_instr_Cat = (track.cur_instr_Cat & 0xF) | ((track.cur_cmd_info & 0xF) << 4);
+			fmk_opl_write(opl_ch, track.cur_instr_Cat, 0x63);
+			return;
+		case 4:
+			track.cur_instr_Cat = (track.cur_instr_Cat & 0xF0) | (track.cur_cmd_info & 0xF);
+			fmk_opl_write(opl_ch, track.cur_instr_Cat, 0x63);
+			return;
+		case 5:
+			track.cur_instr_Csu = (track.cur_instr_Csu & 0xF) | ((track.cur_cmd_info & 0xF) << 4);
+			fmk_opl_write(opl_ch, track.cur_instr_Csu, 0x83);
+			return;
+		case 6:
+			track.cur_instr_Csu = (track.cur_instr_Csu & 0xF0) | (track.cur_cmd_info & 0xF);
+			fmk_opl_write(opl_ch, track.cur_instr_Csu, 0x83);
+			return;
+		case 7:
+			track.cur_instr_Cwa = (track.cur_instr_Cwa & 0xF8) | (track.cur_cmd_info & 0x7);
+			fmk_opl_write(opl_ch, track.cur_instr_Cwa, 0xE3);
+			return;
+		case 8:
+			track.cur_instr_Fee = (track.cur_instr_Fee & 0x1) | (((track.cur_cmd_info & 0x7) << 1));
+			uint8_t Cxx_new_Fee = 0;
+			Cxx_new_Fee = (track.cur_instr_Fee & 0xF) | track.pan_position;
+			fmk_opl_write(opl_ch, Cxx_new_Fee, 0xC0);
+			return;
+		}
+		return;
+	}
+	case 18: /*Tremolo (Rxx)*/
+	{
+		int Rxx_mod_vol = 0;
+		int Rxx_mod_outcome = track.LFO_TABLE_PTR[track.phase] / (16 - (track.cur_cmd_info & 0xF) + 1);
+		Rxx_mod_vol = track.cur_vol + Rxx_mod_outcome;
+		int Rxx_speed = g_speed_table[(track.cur_cmd_info & 0xF0) >> 4];
+		track.phase = (track.phase + Rxx_speed) & 0xFF;
+		track.cur_vol = track.cur_vol > 0x3F ? 0 : track.cur_vol;
+		if (track.cur_instr_index >= m_instruments.size()) return;
+		if ((track.cur_cmd_info & 0xF) != 0xF) {
+			Rxx_mod_outcome = track.LFO_TABLE_PTR[track.phase] / (0x32 - ((track.cur_cmd_info & 0xF) * 3 + 1));
+			Rxx_mod_vol = track.cur_vol + Rxx_mod_outcome;
+		}
+		Rxx_speed = g_speed_table[(track.cur_cmd_info & 0xF0) >> 4];
+		track.phase = (track.phase + Rxx_speed) & 0xFF;
+		if (Rxx_mod_vol < 0) Rxx_mod_vol = 0;
+		if (Rxx_mod_vol > 0x3F) Rxx_mod_vol = 0x3F;
+		uint8_t Rxx_new_le = 0;
+		Rxx_new_le = (track.cur_instr_Cle & 0xC0 | (m_instruments[track.cur_instr_index].Cle & 0x3F)) + Rxx_mod_vol;
+		Rxx_new_le = Rxx_new_le >= 0 ? Rxx_new_le : 0x3F;
+		track.base_Cle = Rxx_new_le;
+		fmk_opl_write(opl_ch, Rxx_new_le, 0x43);
+		Rxx_new_le = 0;
+		Rxx_new_le = (track.cur_instr_Mle & 0xC0 | (m_instruments[track.cur_instr_index].Mle & 0x3F)) + Rxx_mod_vol;
+		Rxx_new_le = Rxx_new_le >= 0 ? Rxx_new_le : 0x3F;
+		track.base_Mle = Rxx_new_le;
+		fmk_opl_write(opl_ch, Rxx_new_le, 0x40);
+		return;
+	}
+	case 19: /*Stereo control (S0x)*/
+	{
+		if (!m_row_start) return;
+		uint8_t row_instr_index = track.cur_instr_index;
+		if (track.cur_cmd_info == 1) {
+			uint8_t S0x_cur_Fee = track.cur_instr_Fee & 0xF;
+			fmk_opl_write(opl_ch, S0x_cur_Fee | 0x20, 0xC0);
+			track.pan_position = 0x20;
+		}
+		if (track.cur_cmd_info == 2) {
+			uint8_t S0x_cur_Fee = track.cur_instr_Fee & 0xF;
+			fmk_opl_write(opl_ch, S0x_cur_Fee | 0x30, 0xC0);
+			track.pan_position = 0x30;
+		}
+		if (track.cur_cmd_info == 3) {
+			uint8_t S0x_cur_Fee = track.cur_instr_Fee & 0xF;
+			fmk_opl_write(opl_ch, S0x_cur_Fee | 0x10, 0xC0);
+			track.pan_position = 0x10;
+		}
+		return;
+	}
+	}
 }
 
-/* Route an OPL register write through AdPlug's Copl.  FMK addresses the OPL3
-   using bank bit 0x100 for the second register set; AdPlug selects the bank
-   with setchip().  We also mirror every write so the effect handlers can read
-   back the current register value. */
-void CfmkPlayer::oplwrite(uint16_t reg, uint8_t val)
-{
-    int bank = (reg >> 8) & 1;
-    int r = reg & 0xFF;
-    if (r < (int)FMK_REG_BANK)
-        m_regs[bank * FMK_REG_BANK + r] = val;
-    if (bank != m_cur_chip) {
-        opl->setchip(bank);
-        m_cur_chip = bank;
-    }
-    opl->write(r, val);
+
+
+
+float CfmkPlayer::getrefresh() { return BASE_SPEED; }
+std::string CfmkPlayer::gettype() { return "FM-Kingtracker"; }
+std::string CfmkPlayer::gettitle() { return m_song_name; }
+std::string CfmkPlayer::getauthor() { return m_composer_name; }
+std::string CfmkPlayer::getdesc() {
+	if (!m_data || !m_song_message_ptr) return {};
+	m_data->seek(m_song_message_ptr);
+	const auto rows = m_data->readInt(1);
+	if (rows > 24) return {};
+	std::string text;
+	for (int i = 0; i < rows; ++i) {
+		char row[20];
+		if (m_data->readString(row, sizeof row) != sizeof row)
+			return {};
+		for (char& ch : row) {
+			if (ch == '\0') ch = 0x20;
+		}
+		size_t n = sizeof row;
+		while (n && row[n - 1] == 0x20) --n;
+		if (i) text += '\n';
+		text.append(row, n);
+	}
+	return text;
 }
 
-int CfmkPlayer::track_to_chan(int track, uint8_t *opl_ch, uint8_t *is4op,
-                              uint8_t *is4op_main)
-{
-    uint8_t o = m_track_opl[track];
-    if (o == 21 || o == 0) return 0;
-    uint8_t ch = o - 1;             /* 1..18 -> 0..17 */
-    uint8_t t = m_track_type[track];
-    *is4op = (t == 6) ? 1 : 0;
-    *opl_ch = ch;
-    if (*is4op)
-        *is4op_main = ((ch <= 2) || (ch >= 9 && ch <= 11)) ? 1 : 0;
-    else
-        *is4op_main = 0;
-    return 1;
-}
+unsigned int CfmkPlayer::getpatterns() { return m_pattern_count; }
+unsigned int CfmkPlayer::getpattern() { return m_order_list[m_current_order]; }
+unsigned int CfmkPlayer::getorders() { return m_order_count; }
+unsigned int CfmkPlayer::getorder() { return m_current_order; }
+unsigned int CfmkPlayer::getrow() { return m_cur_row_index; }
+unsigned int CfmkPlayer::getspeed() { return m_current_speed; }
+unsigned int CfmkPlayer::getinstruments() { return m_instrument_count; }
+std::string CfmkPlayer::getinstrument(unsigned int n) { return m_instruments[n].instr_name; }
 
-void CfmkPlayer::write_op_reg_ch(uint8_t ch, uint8_t slot, uint8_t base, uint8_t val)
-{
-    uint8_t bank = (ch >= 9) ? 1 : 0;
-    uint8_t c = ch % 9;
-    uint8_t off;
-    if (c < 3)      off = (uint8_t)(c + slot);
-    else if (c < 6) off = (uint8_t)(8 + (c - 3) + slot);
-    else            off = (uint8_t)(16 + (c - 6) + slot);
-    uint16_t reg = (uint16_t)(base + off);
-    if (bank) reg |= 0x100;
-    oplwrite(reg, val);
-}
 
-uint8_t CfmkPlayer::read_op_reg_ch(uint8_t ch, uint8_t slot, uint8_t base)
-{
-    uint8_t bank = (ch >= 9) ? 1 : 0;
-    uint8_t c = ch % 9;
-    uint8_t off;
-    if (c < 3)      off = (uint8_t)(c + slot);
-    else if (c < 6) off = (uint8_t)(8 + (c - 3) + slot);
-    else            off = (uint8_t)(16 + (c - 6) + slot);
-    return m_regs[bank * FMK_REG_BANK + (base + off)];
-}
-
-/* op: 0->mod, 1->car, 2->mod(partner), 3->car(partner); partner = main+3 */
-void CfmkPlayer::write_op_reg(uint8_t opl_ch, uint8_t op, uint8_t base, uint8_t val)
-{
-    if (op < 2)
-        write_op_reg_ch(opl_ch, (op == 1) ? 3 : 0, base, val);
-    else
-        write_op_reg_ch((uint8_t)(opl_ch + 3), (op == 3) ? 3 : 0, base, val);
-}
-
-uint8_t CfmkPlayer::read_op_reg(uint8_t opl_ch, uint8_t op, uint8_t base)
-{
-    if (op < 2)
-        return read_op_reg_ch(opl_ch, (op == 1) ? 3 : 0, base);
-    else
-        return read_op_reg_ch((uint8_t)(opl_ch + 3), (op == 3) ? 3 : 0, base);
-}
-
-void CfmkPlayer::write_chan_reg(uint8_t opl_ch, uint8_t base, uint8_t val)
-{
-    uint8_t bank = (opl_ch >= 9) ? 1 : 0;
-    uint8_t ch = opl_ch % 9;
-    uint16_t reg = (uint16_t)(base + ch);
-    if (bank) reg |= 0x100;
-    oplwrite(reg, val);
-}
-
-/* Program an instrument into a channel's OPL operators.  inst_idx is 1-based. */
-void CfmkPlayer::apply_instrument(int ci, uint8_t inst_idx)
-{
-    fmk_chan_t *c = &m_ch[ci];
-    if (inst_idx == 0 || inst_idx > m_num_instrs) return;
-    const fmk_instr_t *ins = &m_instrs[inst_idx - 1];
-    uint8_t opl_ch = c->opl_ch;
-
-    /* Every track (including type-6 4-op tracks) is programmed as a plain 2-op
-       voice on its own channel; the two channels of a 4-op pair are combined in
-       hardware via reg 0x104. */
-    uint8_t r20[2] = { ins->regs[0], ins->regs[1] };
-    uint8_t r40[2] = { ins->regs[2], ins->regs[3] };
-    uint8_t r60[2] = { ins->regs[4], ins->regs[5] };
-    uint8_t r80[2] = { ins->regs[6], ins->regs[7] };
-    uint8_t rE0[2] = { ins->regs[8], ins->regs[9] };
-
-    for (int o = 0; o < 2; o++) {
-        write_op_reg(opl_ch, o, 0x20, r20[o]);
-        write_op_reg(opl_ch, o, 0x40, r40[o]);
-        write_op_reg(opl_ch, o, 0x60, r60[o]);
-        write_op_reg(opl_ch, o, 0x80, r80[o]);
-        write_op_reg(opl_ch, o, 0xE0, rE0[o]);
-    }
-
-    /* C0h: feedback (bits0-2) + connection (bit3) */
-    uint8_t c0 = ins->regs[10] & 0x0F;
-    write_chan_reg(opl_ch, 0xC0, c0);
-
-    /* pan via C0h bits4-5 (OPL3 stereo).  FMK pan is L/R swapped relative to OPL:
-       pan=0(left)->0x20, pan=2(right)->0x10, centre->0x30. */
-    if (m_opl3 && m_stereo) {
-        uint8_t panbits = (c->pan == 0) ? 0x20 : (c->pan == 2 ? 0x10 : 0x30);
-        uint8_t cur = m_regs[(opl_ch >= 9 ? 1 : 0) * FMK_REG_BANK + 0xC0 + (opl_ch % 9)];
-        write_chan_reg(opl_ch, 0xC0, (uint8_t)((cur & 0x0F) | panbits));
-    }
-
-    memcpy(c->inst_regs, ins->regs, FMK_INST_REGS);
-}
-
-void CfmkPlayer::write_freq(int ci, uint16_t fnum, uint8_t block, uint8_t keyon)
-{
-    fmk_chan_t *c = &m_ch[ci];
-    uint8_t opl_ch = c->opl_ch;
-    uint8_t b0 = (uint8_t)(fnum & 0xFF);
-    uint8_t b1 = (uint8_t)(((fnum >> 8) & 0x03) | ((block & 0x07) << 2) | (keyon ? 0x20 : 0x00));
-    write_chan_reg(opl_ch, 0xA0, b0);
-    write_chan_reg(opl_ch, 0xB0, b1);
-}
-
-void CfmkPlayer::set_freq_key(int ci, uint8_t keyon)
-{
-    fmk_chan_t *c = &m_ch[ci];
-    write_freq(ci, c->cur_fnum, c->cur_block, keyon);
-}
-
-/* The FMK volume column stores an OPL *attenuation* directly (0=loudest,
-   63=silent) and, unlike ST3-derived FM trackers, FMKING ADDS it to BOTH
-   operators' instrument base levels (Mle/Cle), clamped to 63. */
-void CfmkPlayer::apply_volume(int ci)
-{
-    fmk_chan_t *c = &m_ch[ci];
-    uint8_t opl_ch = c->opl_ch;
-    uint8_t vol = vol_to_att(c->cur_vol);
-    int m = (c->inst_regs[2] & 0x3F) + vol; if (m > 63) m = 63;
-    int cr = (c->inst_regs[3] & 0x3F) + vol; if (cr > 63) cr = 63;
-    write_op_reg(opl_ch, 0, 0x40, (uint8_t)((c->inst_regs[2] & 0xC0) | m));
-    write_op_reg(opl_ch, 1, 0x40, (uint8_t)((c->inst_regs[3] & 0xC0) | cr));
-}
-
-/* Decompress a packed pattern into m_pat_cache[pat]. */
-void CfmkPlayer::decompress_pattern(uint8_t pat)
-{
-    if (pat >= m_num_patterns) {
-        memset(m_cells, 0, sizeof(m_cells));
-        return;
-    }
-    uint32_t off = m_pat_ptr[pat];
-    if (off == 0 || off + 2 > m_size) {
-        memset(m_cells, 0, sizeof(m_cells));
-        return;
-    }
-    const uint8_t *pd = m_data + off;
-    uint16_t plen = rd16(pd);
-    const uint8_t *end = pd + 2 + plen;
-    if (end > m_data + m_size) end = m_data + m_size;
-    const uint8_t *p = pd + 2;
-
-    uint8_t row_cells[FMK_MAX_CH * 6];
-    int row = 0;
-    while (p < end && row < (int)FMK_MAX_ROWS) {
-        memset(row_cells, 0, sizeof(row_cells));
-        for (;;) {
-            if (p >= end) break;
-            uint8_t b = *p++;
-            if (b == 0) break;              /* row done */
-            int track = (b & 0x1F);         /* 1..20 */
-            if (track < 1 || track > (int)FMK_MAX_CH) {
-                /* still must consume this cell's bytes to stay in sync */
-                if (b & 0x20) p += 2;
-                if (b & 0x40) p += 1;
-                if (b & 0x80) p += 2;
-                continue;
-            }
-            int ti = track - 1;
-            uint8_t *cl = &row_cells[ti * 6];
-            if (b & 0x20) { cl[0] = *p++; cl[1] = *p++; cl[5] |= 0x01 | 0x02; }
-            if (b & 0x40) { cl[2] = *p++; cl[5] |= 0x04; }
-            if (b & 0x80) { cl[3] = *p++; cl[4] = *p++; cl[5] |= 0x08; }
-        }
-        memcpy(m_pat_cache[pat][row], row_cells, sizeof(row_cells));
-        row++;
-    }
-    for (; row < (int)FMK_MAX_ROWS; row++)
-        memset(m_pat_cache[pat][row], 0, sizeof(row_cells));
-    m_pat_loaded[pat] = 1;
-}
-
-void CfmkPlayer::load_row_cells()
-{
-    if (m_cur_pattern >= FMK_MAX_PATTERNS) {
-        memset(m_cells, 0, sizeof(m_cells));
-        return;
-    }
-    const uint8_t *rc = m_pat_cache[m_cur_pattern][m_row];
-    for (int t = 0; t < (int)FMK_MAX_CH; t++) {
-        const uint8_t *cl = &rc[t * 6];
-        fmk_cell_t *c = &m_cells[t];
-        c->note = cl[0];
-        c->instr = cl[1];
-        c->volume = cl[2];
-        c->cmd = cl[3];
-        c->infobyte = cl[4];
-        c->flags = cl[5];
-    }
-}
-
-void CfmkPlayer::handle_row()
-{
-    /* Row-scoped effects (arpeggio) are active only on their row, so clear the
-       command selection each row.  Vibrato/tremolo are NOT cleared here: FMKING
-       keeps the sine LFO running across subsequent rows until a new note (or a
-       zero-depth re-arm) stops it. */
-    for (int i = 0; i < (int)FMK_MAX_CH; i++) {
-        m_ch[i].cur_cmd = 0;
-        m_ch[i].arp_on = 0;
-    }
-
-    for (int t = 0; t < (int)FMK_MAX_CH; t++) {
-        fmk_cell_t *cl = &m_cells[t];
-        if (!(cl->flags & 0x0F)) continue;
-
-        uint8_t opl_ch, is4op, is4op_main;
-        if (!track_to_chan(t, &opl_ch, &is4op, &is4op_main)) continue;
-        int ci = opl_ch;
-        fmk_chan_t *c = &m_ch[ci];
-        c->opl_ch = opl_ch;
-        c->is_4op = is4op;
-        c->is_4op_main = is4op_main;
-        c->active = 1;
-
-        int instr_applied = 0;
-        if (cl->flags & 0x02) {
-            c->cur_instr = cl->instr;
-            apply_instrument(ci, cl->instr);
-            instr_applied = 1;
-        }
-        if (cl->flags & 0x01) {
-            if (cl->note == 254) {
-                c->cut = 1;
-                c->note_on = 0;
-                write_chan_reg(opl_ch, 0xB0, 0x1C);   /* FMKING key-off on a cut note */
-            } else if (cl->note >= 1 && cl->note <= 253) {
-                /* Track type (settings bits 0-2): 0=normal,1=hihat,2=cymbal,3=tom,
-                   4=snare,5=bass,6=4op.  FMKING only sets the 0xB0 key-on bit for
-                   types 0 and 6; rhythm types 1-5 get their frequency written but no
-                   key bit (they sound only via OPL rhythm mode, reg 0xBD). */
-                int rhythm_type = (m_track_type[t] >= 1 && m_track_type[t] <= 5);
-                if (!instr_applied && c->cur_instr > 0 && c->cur_instr <= m_num_instrs)
-                    apply_instrument(ci, c->cur_instr);
-                c->cur_note = cl->note;
-                uint16_t fn; uint8_t bl;
-                note_to_fb(cl->note, &fn, &bl);
-                c->cur_fnum = fn;
-                c->cur_block = bl;
-                c->cut = 0;
-                if (rhythm_type) {
-                    c->note_on = 0;
-                    set_freq_key(ci, 0);
-                } else {
-                    c->note_on = 1;
-                    /* NOTE: vibrato/tremolo LFO state (depth, speed, phase) is NOT
-                       touched by a new note.  Reverse-engineered from FMKING's row
-                       processor (0x463D), which copies note/instrument/volume/cmd
-                       fields per channel but never writes the LFO phase/depth fields;
-                       those are only written from inside the Hxy/Rxy dispatch case.
-                       The vibrato sine therefore continues smoothly THROUGH note
-                       changes as long as H00 keeps being specified. */
-                    /* FMKING keys the channel OFF before every note-on so the envelope
-                       generator retriggers from attack (percussive patches otherwise
-                       decay to silence). */
-                    write_chan_reg(opl_ch, 0xB0, 0x1C);
-                    set_freq_key(ci, 1);
-                }
-                if (c->vol_set)
-                    apply_volume(ci);
-            }
-        }
-        if (cl->flags & 0x04) {
-            c->cur_vol = cl->volume;
-            c->vol_set = 1;
-            apply_volume(ci);
-        }
-        if (cl->flags & 0x08) {
-            c->cur_cmd = cl->cmd;
-            c->cur_info = cl->infobyte;
-            handle_effect(ci, cl->cmd, cl->infobyte, 1);
-        }
-    }
-}
-
-void CfmkPlayer::handle_tick_effects()
-{
-    for (int ci = 0; ci < (int)FMK_MAX_CH; ci++) {
-        fmk_chan_t *c = &m_ch[ci];
-        if (!c->active) continue;
-
-        uint8_t cmd = c->cur_cmd;
-        if (cmd == 0) continue;
-
-        switch (cmd) {
-        case 10: { /* Jxy arpeggio: cycle base / +x / +y semitones per tick */
-            if (!c->arp_on) break;
-            int sel = m_tick % 3;
-            int add = (sel == 0) ? 0 : (sel == 1 ? c->arp_x : c->arp_y);
-            uint16_t fn; uint8_t bl;
-            note_add_fb(c->cur_note, add, &fn, &bl);
-            write_freq(ci, fn, bl, c->note_on);
-            break;
-        }
-        default:
-            handle_effect(ci, cmd, c->cur_info, 0);
-            break;
-        }
-    }
-}
-
-void CfmkPlayer::next_row()
-{
-    m_row++;
-    if (m_row >= FMK_MAX_ROWS) {
-        m_row = 0;
-        m_pos_order++;
-        if (m_pos_order >= m_order_len || m_order[m_pos_order] == 0) {
-            m_song_end = 1;
-            return;
-        }
-        m_cur_pattern = m_order[m_pos_order];
-        decompress_pattern(m_cur_pattern);
-    }
-    load_row_cells();
-    handle_row();
-}
-
-bool CfmkPlayer::update()
-{
-    if (m_song_end) return false;
-
-    if (m_tick == 0) {
-        load_row_cells();
-        handle_row();
-    } else {
-        handle_tick_effects();
-    }
-    m_tick++;
-    if (m_tick >= m_speed) {
-        m_tick = 0;
-        next_row();
-    }
-    return !m_song_end;
-}
-
-void CfmkPlayer::rewind(int)
-{
-    m_opl3   = (m_global & 0x02) ? 1 : 0;
-    m_stereo = (m_global & 0x01) ? 1 : 0;
-    m_rhythm = (m_global & 0x04) ? 1 : 0;
-    m_speed  = m_init_speed ? m_init_speed : 6;
-    if (!m_base_speed) m_base_speed = 50;
-
-    m_pos_order = 0;
-    m_row = 0;
-    m_tick = 0;
-    m_song_end = 0;
-
-    memset(m_regs, 0, sizeof(m_regs));
-    memset(m_ch, 0, sizeof(m_ch));
-    memset(m_pat_loaded, 0, sizeof(m_pat_loaded));
-    memset(m_cells, 0, sizeof(m_cells));
-
-    /* channel mapping: pans + 4op partners */
-    for (int t = 0; t < (int)FMK_MAX_CH; t++) {
-        uint8_t opl_ch, is4op, is4op_main;
-        if (track_to_chan(t, &opl_ch, &is4op, &is4op_main)) {
-            m_ch[opl_ch].opl_ch = opl_ch;
-            m_ch[opl_ch].is_4op = is4op;
-            m_ch[opl_ch].is_4op_main = is4op_main;
-            m_ch[opl_ch].pan = m_track_pan[t];
-            m_ch[opl_ch].cur_vol = 0;
-            if (is4op) {
-                uint8_t partner = (uint8_t)(opl_ch + 3);
-                m_ch[opl_ch].four_op_pair = partner;
-                if (partner < FMK_MAX_CH) {
-                    m_ch[partner].four_op_pair = opl_ch;
-                    m_ch[partner].cur_vol = 0;
-                }
-            }
-        }
-    }
-
-    opl->init();
-    m_cur_chip = -1;
-    opl_init();
-
-    m_cur_pattern = (m_order_len > 0) ? m_order[0] : 0;
-    decompress_pattern(m_cur_pattern);
-}
-
-/* Program the OPL exactly as FMKING does at song load. */
-void CfmkPlayer::opl_init()
-{
-    if (m_opl3) {
-        oplwrite(0x105, 0x01);                 /* OPL3 mode (NEW bit) */
-        if (m_rhythm)
-            oplwrite(0x105, 0x01 | 0x20);
-    }
-    oplwrite(0x01, 0x20);                     /* WSE: enable waveform select */
-    oplwrite(0x02, 0x00);
-    oplwrite(0x03, 0x00);
-    oplwrite(0x04, 0x00);
-    oplwrite(0x08, 0x40);                     /* NTS: note-select */
-
-    /* 0xBD deep-vibrato/deep-tremolo from the global-flags byte. */
-    {
-        uint8_t bd = 0x00;
-        if (m_global & 0x10) bd |= 0x40;        /* DVB deep vibrato */
-        if (m_global & 0x08) bd |= 0x80;        /* DAM deep tremolo */
-        oplwrite(0xBD, bd);
-    }
-
-    /* FMKING default-patches only the 9 bank-0 channels; bank-1 voices are left
-       at power-on zero until a note actually plays on them. */
-    for (int ch = 0; ch < 9; ch++) {
-        for (int slot = 0; slot <= 3; slot += 3) {
-            /* The carrier's TL genuinely differs from the modulator's: FMKING's
-               init loop pushes 0x10 for the mod-TL write but 0x00 for the
-               car-TL write. */
-            uint8_t mod_tl = (slot == 0) ? 0x10 : 0x00;
-            write_op_reg_ch((uint8_t)ch, (uint8_t)slot, 0x20, 0x01);
-            write_op_reg_ch((uint8_t)ch, (uint8_t)slot, 0x40, mod_tl);
-            write_op_reg_ch((uint8_t)ch, (uint8_t)slot, 0x60, 0xF0);
-            write_op_reg_ch((uint8_t)ch, (uint8_t)slot, 0x80, 0x77);
-            write_op_reg_ch((uint8_t)ch, (uint8_t)slot, 0xE0, 0x01);
-        }
-        write_chan_reg((uint8_t)ch, 0xC0, 0x01);
-    }
-
-    /* enable 4-op pairs in reg 0x104 */
-    if (m_opl3) {
-        uint8_t nv = 0;
-        for (int i = 0; i < (int)FMK_MAX_CH; i++) {
-            if (m_ch[i].is_4op) {
-                uint8_t c = m_ch[i].opl_ch;
-                if (c >= 3 && c <= 5) c = (uint8_t)(c - 3);
-                else if (c >= 12 && c <= 14) c = (uint8_t)(c - 3);
-                uint8_t bit = (c < 3) ? c : (uint8_t)(c - 6);
-                nv |= (uint8_t)(1 << bit);
-            }
-        }
-        oplwrite(0x104, nv);
-    }
-}
-
-/*** effects *********************************************/
-
-void CfmkPlayer::handle_effect(int ci, uint8_t cmd, uint8_t info, uint8_t rowtick)
-{
-    fmk_chan_t *c = &m_ch[ci];
-
-    switch (cmd) {
-    case 1: /* Axx set speed */
-        if (info) m_speed = info;
-        break;
-    case 2: /* Bxx jump to order */
-        if (rowtick && info < m_order_len) {
-            m_pos_order = info;
-            m_cur_pattern = m_order[info];
-            m_row = 0; m_tick = 0;
-            decompress_pattern(m_cur_pattern);
-            load_row_cells();
-            handle_row();
-        }
-        break;
-    case 16: /* Pxx break to row xx */
-        if (rowtick) {
-            m_row = info & 0x3F;
-            m_tick = 0;
-            m_pos_order++;
-            if (m_pos_order >= m_order_len) { m_song_end = 1; break; }
-            m_cur_pattern = m_order[m_pos_order];
-            decompress_pattern(m_cur_pattern);
-            load_row_cells();
-            handle_row();
-        }
-        break;
-    case 4: /* Dxy volume slide (attenuation: up=louder=decrease) */
-    {
-        c->vol_slide = info;
-        int v = (int)c->cur_vol;
-        int changed = 0;
-        if ((info & 0x0F) == 0x0F) {          /* DxF fine up by x */
-            if (rowtick) { v -= (info >> 4); changed = 1; }
-        } else if ((info & 0xF0) == 0xF0) {   /* DFy fine down by y */
-            if (rowtick) { v += (info & 0x0F); changed = 1; }
-        } else if ((info & 0x0F) == 0x00) {   /* Dx0 up by x (every 5th tick) */
-            if (m_tick % 5 == 0) { v -= (info >> 4); changed = 1; }
-        } else if ((info & 0xF0) == 0x00) {   /* D0y down by y (every 5th tick) */
-            if (m_tick % 5 == 0) { v += (info & 0x0F); changed = 1; }
-        }
-        if (changed) {
-            if (v < 0) v = 0;
-            if (v > 63) v = 63;
-            c->cur_vol = (uint8_t)v;
-            c->vol_set = 1;
-            apply_volume(ci);
-        }
-        break;
-    }
-    case 5: /* Exx note slide down */
-        c->note_slide_dir = 0;
-        c->note_slide_speed = info;
-        if ((info & 0x0F) == 0x0F) {
-            if (rowtick) { c->cur_fnum = (uint16_t)(c->cur_fnum - (info >> 4)); set_freq_key(ci, c->note_on); }
-        } else if (info) {
-            c->note_slide_acc = (uint16_t)(c->note_slide_acc + info);
-            if (c->note_slide_acc >= 50) {
-                c->cur_fnum = (uint16_t)(c->cur_fnum - (c->note_slide_acc / 50));
-                c->note_slide_acc %= 50;
-                set_freq_key(ci, c->note_on);
-            }
-        }
-        break;
-    case 6: /* Fxx note slide up */
-        c->note_slide_dir = 1;
-        c->note_slide_speed = info;
-        if ((info & 0x0F) == 0x0F) {
-            if (rowtick) { c->cur_fnum = (uint16_t)(c->cur_fnum + (info >> 4)); set_freq_key(ci, c->note_on); }
-        } else if (info) {
-            c->note_slide_acc = (uint16_t)(c->note_slide_acc + info);
-            if (c->note_slide_acc >= 50) {
-                c->cur_fnum = (uint16_t)(c->cur_fnum + (c->note_slide_acc / 50));
-                c->note_slide_acc %= 50;
-                set_freq_key(ci, c->note_on);
-            }
-        }
-        break;
-    case 7: /* Gxx tone portamento */
-        c->port_speed = info;
-        if (info && c->port_target) {
-            int diff = c->port_target - (int)c->cur_fnum;
-            int step = (diff > 0) ? info : -info;
-            c->cur_fnum = (uint16_t)(c->cur_fnum + step);
-            set_freq_key(ci, c->note_on);
-        }
-        break;
-    case 8: /* Hxy vibrato (x=speed, y=depth); H00 continues unchanged.
-               Re-evaluates the LFO on every tick it is dispatched: reads the
-               CURRENT phase, writes the modulated fnum, THEN advances the
-               phase (advancing first would run a tick ahead of the player). */
-        if (info) {
-            c->vib_speed = info >> 4;
-            c->vib_depth = info & 0x0F;
-        }
-        if (c->vib_depth) {
-            int off = lfo_value(c->vib_phase, 16 - (int)c->vib_depth);
-            int f = (int)c->cur_fnum + off;
-            if (f < 0) f = 0;
-            if (f > 0x3FF) f = 0x3FF;
-            write_freq(ci, (uint16_t)f, c->cur_block, c->note_on);
-            c->vib_phase = (uint8_t)(c->vib_phase +
-                g_speedtab[c->vib_speed <= 16 ? c->vib_speed : 16]);
-        }
-        break;
-    case 9: /* Ixx retrig */
-        c->retrig_speed = info;
-        if (info && (m_tick % info == 0)) {
-            set_freq_key(ci, 0);
-            set_freq_key(ci, 1);
-        }
-        break;
-    case 10: /* Jxy arpeggio */
-        c->arp_on = 1;
-        c->arp_x = info >> 4;
-        c->arp_y = info & 0x0F;
-        break;
-    case 3: /* Cxy carrier param */
-    {
-        uint8_t x = info >> 4, y = info & 0x0F;
-        c->car_params[x & 7] = y;
-        if (x >= 1 && x <= 7) {
-            uint8_t base = (x==1)?0x20:(x==2)?0x40:(x==3)?0x60:(x==4)?0x60:(x==5)?0x80:(x==6)?0x80:0xE0;
-            uint8_t shift = (x==2)?6:(x==3)?4:(x==5)?4:0;
-            uint8_t mask = (x==7)?0xF8:0x0F;
-            uint8_t cur = read_op_reg(c->opl_ch, 1, base);
-            write_op_reg(c->opl_ch, 1, base, (uint8_t)((cur & mask) | (y << shift)));
-        } else if (x == 8) {
-            uint8_t cur = m_regs[(c->opl_ch>=9?1:0)*FMK_REG_BANK + 0xC0 + (c->opl_ch%9)];
-            write_chan_reg(c->opl_ch, 0xC0, (uint8_t)((cur & 0xF8) | (y & 0x07)));
-        }
-        break;
-    }
-    case 13: /* Mxy modulator param */
-    {
-        uint8_t x = info >> 4, y = info & 0x0F;
-        c->mod_params[x & 7] = y;
-        if (x >= 1 && x <= 7) {
-            uint8_t base = (x==1)?0x20:(x==2)?0x40:(x==3)?0x60:(x==4)?0x60:(x==5)?0x80:(x==6)?0x80:0xE0;
-            uint8_t shift = (x==2)?6:(x==3)?4:(x==5)?4:0;
-            uint8_t mask = (x==7)?0xF8:0x0F;
-            uint8_t cur = read_op_reg(c->opl_ch, 0, base);
-            write_op_reg(c->opl_ch, 0, base, (uint8_t)((cur & mask) | (y << shift)));
-        }
-        break;
-    }
-    case 14: /* N0x set waveform */
-        c->wave_sel = info & 0x07;
-        {
-            uint8_t cur = read_op_reg(c->opl_ch, 1, 0xE0);
-            write_op_reg(c->opl_ch, 1, 0xE0, (uint8_t)((cur & 0xF8) | c->wave_sel));
-        }
-        break;
-    case 18: /* Rxy tremolo (x=speed, y=depth); R00 continues unchanged.
-                Same current-phase-then-advance stepping as vibrato. */
-        if (info) {
-            c->trem_speed = info >> 4;
-            c->trem_depth = info & 0x0F;
-        }
-        if (c->trem_depth) {
-            int delta = lfo_value(c->trem_phase, 17 - (int)c->trem_depth);
-            int att = (int)vol_to_att(c->cur_vol) + delta;
-            if (att < 0) att = 0;
-            if (att > 63) att = 63;
-            uint8_t cur = read_op_reg(c->opl_ch, 1, 0x40);
-            write_op_reg(c->opl_ch, 1, 0x40, (uint8_t)((cur & 0xC0) | (att & 0x3F)));
-            c->trem_phase = (uint8_t)(c->trem_phase +
-                g_speedtab[c->trem_speed <= 16 ? c->trem_speed : 16]);
-        }
-        break;
-    case 19: /* S0x stereo control */
-    {
-        uint8_t x = info & 0x0F;
-        c->pan = (x == 1) ? 0 : (x == 3 ? 2 : 1);
-        if (m_opl3 && m_stereo) {
-            uint8_t panbits = (c->pan == 0) ? 0x20 : (c->pan == 2 ? 0x10 : 0x30);
-            uint8_t cur = m_regs[(c->opl_ch>=9?1:0)*FMK_REG_BANK + 0xC0 + (c->opl_ch%9)];
-            write_chan_reg(c->opl_ch, 0xC0, (uint8_t)((cur & 0x0F) | panbits));
-        }
-        break;
-    }
-    case 20: /* Txx modulator volume.  Unlike the pattern volume column (already
-                an OPL-style attenuation, 0=loud..63=silent), Txx/Uxx take a true
-                volume 0..63 (63=loud), so it must be inverted to attenuation.
-             */
-        c->mod_vol = info;
-        {
-            uint8_t att = (uint8_t)(63 - vol_to_att(info));
-            uint8_t cur = read_op_reg(c->opl_ch, 0, 0x40);
-            write_op_reg(c->opl_ch, 0, 0x40, (uint8_t)((cur & 0xC0) | att));
-        }
-        break;
-    case 21: /* Uxx carrier volume (see case 20: inverted volume, not attenuation). */
-        c->car_vol = info;
-        {
-            uint8_t att = (uint8_t)(63 - vol_to_att(info));
-            uint8_t cur = read_op_reg(c->opl_ch, 1, 0x40);
-            write_op_reg(c->opl_ch, 1, 0x40, (uint8_t)((cur & 0xC0) | att));
-        }
-        break;
-    case 22: /* Vxx: FMKING has no dispatcher case; no-op */
-    default:
-        break;
-    }
-}

@@ -46,7 +46,6 @@
     <ClCompile Include="..\..\..\src\emuopl.cpp" />
     <ClCompile Include="..\..\..\src\flash.cpp" />
     <ClCompile Include="..\..\..\src\fmc.cpp" />
-    <ClCompile Include="..\..\..\src\fmk.cpp" />
     <ClCompile Include="..\..\..\src\fmopl.c" />
     <ClCompile Include="..\..\..\src\fprovide.cpp" />
     <ClCompile Include="..\..\..\src\got.cpp" />
@@ -57,6 +56,7 @@
     <ClCompile Include="..\..\..\src\imf.cpp" />
     <ClCompile Include="..\..\..\src\jbm.cpp" />
     <ClCompile Include="..\..\..\src\ksm.cpp" />
+    <ClCompile Include="..\..\..\src\laa.cpp" />
     <ClCompile Include="..\..\..\src\lds.cpp" />
     <ClCompile Include="..\..\..\src\mad.cpp" />
     <ClCompile Include="..\..\..\src\mdi.cpp" />
@@ -66,6 +66,8 @@
     <ClCompile Include="..\..\..\src\mtk.cpp" />
     <ClCompile Include="..\..\..\src\mtr.cpp" />
     <ClCompile Include="..\..\..\src\mus.cpp" />
+    <ClCompile Include="..\..\..\src\fmk.cpp" />
+    <ClCompile Include="..\..\..\src\nukedopl.c" />
     <ClCompile Include="..\..\..\src\player.cpp" />
     <ClCompile Include="..\..\..\src\players.cpp" />
     <ClCompile Include="..\..\..\src\protrack.cpp" />
@@ -80,6 +82,7 @@
     <ClCompile Include="..\..\..\src\rol.cpp" />
     <ClCompile Include="..\..\..\src\s3m.cpp" />
     <ClCompile Include="..\..\..\src\sa2.cpp" />
+    <ClCompile Include="..\..\..\src\sci.cpp" />
     <ClCompile Include="..\..\..\src\sng.cpp" />
     <ClCompile Include="..\..\..\src\surroundopl.cpp" />
     <ClCompile Include="..\..\..\src\kemuopl.cpp" />
@@ -90,7 +93,6 @@
     <ClCompile Include="..\..\..\src\xmi.cpp" />
     <ClCompile Include="..\..\..\src\xsm.cpp" />
     <ClCompile Include="..\..\..\src\nemuopl.cpp" />
-    <ClCompile Include="..\..\..\src\nukedopl.c" />
     <ClCompile Include="..\..\..\src\cmfmcsop.cpp" />
     <ClCompile Include="..\..\..\src\vgm.cpp" />
     <ClCompile Include="..\..\..\src\sop.cpp" />
@@ -130,7 +132,6 @@
     <ClInclude Include="..\..\..\src\emuopl.h" />
     <ClInclude Include="..\..\..\src\flash.h" />
     <ClInclude Include="..\..\..\src\fmc.h" />
-    <ClInclude Include="..\..\..\src\fmk.h" />
     <ClInclude Include="..\..\..\src\fmopl.h" />
     <ClInclude Include="..\..\..\src\fprovide.h" />
     <ClInclude Include="..\..\..\src\got.h" />
@@ -142,6 +143,7 @@
     <ClInclude Include="..\..\..\src\jbm.h" />
     <ClInclude Include="..\..\..\src\kemuopl.h" />
     <ClInclude Include="..\..\..\src\ksm.h" />
+    <ClInclude Include="..\..\..\src\laa.h" />
     <ClInclude Include="..\..\..\src\lds.h" />
     <ClInclude Include="..\..\..\src\mad.h" />
     <ClInclude Include="..\..\..\src\mdi.h" />
@@ -152,6 +154,8 @@
     <ClInclude Include="..\..\..\src\mtk.h" />
     <ClInclude Include="..\..\..\src\mtr.h" />
     <ClInclude Include="..\..\..\src\mus.h" />
+    <ClInclude Include="..\..\..\src\fmk.h" />
+    <ClInclude Include="..\..\..\src\nukedopl.h" />
     <ClInclude Include="..\..\..\src\opl.h" />
     <ClInclude Include="..\..\..\src\player.h" />
     <ClInclude Include="..\..\..\src\players.h" />
@@ -167,6 +171,7 @@
     <ClInclude Include="..\..\..\src\rol.h" />
     <ClInclude Include="..\..\..\src\s3m.h" />
     <ClInclude Include="..\..\..\src\sa2.h" />
+    <ClInclude Include="..\..\..\src\sci.h" />
     <ClInclude Include="..\..\..\src\silentopl.h" />
     <ClInclude Include="..\..\..\src\sng.h" />
     <ClInclude Include="..\..\..\src\strnlen.h" />
@@ -180,7 +185,6 @@
     <ClInclude Include="..\..\..\src\xmi_timbres.h" />
     <ClInclude Include="..\..\..\src\xsm.h" />
     <ClInclude Include="..\..\..\src\nemuopl.h" />
-    <ClInclude Include="..\..\..\src\nukedopl.h" />
     <ClInclude Include="..\..\..\src\cmfmcsop.h" />
     <ClInclude Include="..\..\..\src\vgm.h" />
     <ClInclude Include="..\..\..\src\sop.h" />
@@ -265,6 +269,7 @@
       <PreprocessorDefinitions>WIN32;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalIncludeDirectories>..\..\..\..\libbinio-1.5\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>Default</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -280,6 +285,7 @@
       <PreprocessorDefinitions>_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalIncludeDirectories>..\..\..\..\libbinio-1.5\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>Default</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -297,6 +303,7 @@
       <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalIncludeDirectories>..\..\..\..\libbinio-1.5\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>Default</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -316,6 +323,7 @@
       <PreprocessorDefinitions>NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalIncludeDirectories>..\..\..\..\libbinio-1.5\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>Default</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>

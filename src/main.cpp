@@ -1,4 +1,4 @@
-#include"stdafx.h"
+#include "stdafx.h"
 
 // Declaration of your component's version information
 // Since foobar2000 v1.0 having at least one of these in your DLL is mandatory to let the troubleshooter tell different versions of your component apart.
@@ -11,6 +11,3 @@ DECLARE_COMPONENT_VERSION("Adlib OPL Decoder", "1.2",
 
 // This will prevent users from renaming your component around (important for proper troubleshooter behaviors) or loading multiple instances of it.
 VALIDATE_COMPONENT_FILENAME("foo_input_adlib_opl.dll");
-
-// Activate cfg_var downgrade functionality if enabled. Relevant only when cycling from newer FOOBAR2000_TARGET_VERSION to older.
-FOOBAR2000_IMPLEMENT_CFG_VAR_DOWNGRADE;
